@@ -10,6 +10,7 @@ trees and where to get each: [BUILD.md](BUILD.md).
 
 | | version |
 |---|---|
+| Llama-Frankenstein (these patches) | `2026113013` |
 | llama.cpp | master `919794500` (build `b12597`) |
 | llama-cpp-rdna-boosts | `v18-919794500-r382` |
 | ROCm | 10.0.0 (AMD's TheRock packages; the libraries loaded at run time come from it too) |
@@ -62,10 +63,12 @@ gave the same tokens; spread under 0.4 %).  Measured 2026-11-30 on `v18-91979450
 
 | date | update |
 |---|---|
-| 2026&#8209;11&#8209;30 | [A fresh start](HISTORY.md#2026-11-30-a-fresh-start): J1-J7 and FW1 on `v18-919794500-r382` |
-| 2026&#8209;11&#8209;30 | Latest minor update: [Performance measured on r382](HISTORY.md#2026-11-30-performance-measured-on-r382) |
+| 2026&#8209;11&#8209;30 | [A fresh start](HISTORY.md#2026-11-30-a-fresh-start), version `2026113013`: J1-J7 and FW1 on `v18-919794500-r382` |
+| 2026&#8209;11&#8209;30 | Latest minor update: [Performance measured on r382](HISTORY.md#2026-11-30-performance-measured-on-r382), and a version number |
 
-Every update in detail: [HISTORY.md](HISTORY.md).
+The version is the date and hour (24-hour, UTC+8) of the commit that last changed the patches or the build guide, with
+`.2` and so on for another such release in the same hour; an update of the other documents keeps it.  Every update in
+detail: [HISTORY.md](HISTORY.md).
 
 ## Reproduction conditions
 

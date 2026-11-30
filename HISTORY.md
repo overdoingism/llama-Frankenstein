@@ -8,7 +8,10 @@ Claude (AI).
 The README's [Performance](README.md#performance) measured again, on this set (J1 v5, J2 v16, J3 v6, J4 v1, J5 v3.1, J6
 v11, J7 v3.2 and FW1 v2 on `v18-919794500-r382`) with the command under [Run and switches](README.md#run-and-switches)
 and no switch set.  The README now shows the speed of two models, UD-Q5_K_M and MXFP4; the KLD moved here, and the change
-log moved here from [STRUCTURE.md](STRUCTURE.md).
+log moved here from [STRUCTURE.md](STRUCTURE.md).  The repository also has a version from now on: the date and hour (24-hour, UTC+8) of
+the commit that last changed the patches or the build guide, with `.2` and so on for another such release in the same
+hour; an update of the other documents keeps it.  The patches and the build guide are still those of the fresh start,
+committed at 13:34, so the version is `2026113013`.
 
 | model | prompt | prefill t/s | decode t/s | ms per decode step | drafts accepted / drafted |
 |---|---|---|---|---|---|
@@ -38,7 +41,7 @@ Floor, generation: 0.0028 / 0.0008 (8K), 0.0026 / 0.0006 (32K); prompt processin
 
 ## 2026-11-30: a fresh start
 
-On rdna-boosts `v18-919794500-r382` (llama.cpp `919794500`): J1 v5, J2 v16, J3 v6, J4 v1,
+Version `2026113013`.  On rdna-boosts `v18-919794500-r382` (llama.cpp `919794500`): J1 v5, J2 v16, J3 v6, J4 v1,
 J5 v3.1, J6 v11, J7 v3.2, FW1 v2.  This repository starts again from this commit; the versions published before it
 (2026-10-07 to 2026-11-29) are archived.  Against the last of them:
 
