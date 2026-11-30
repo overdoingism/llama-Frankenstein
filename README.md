@@ -1,5 +1,7 @@
 # Llama-Frankenstein
 
+<sub><b>Latest: 2026113013</b></sub>
+
 Patches for [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) on AMD RDNA4 (gfx1201, Radeon AI PRO
 R9700).  They sew techniques from published papers onto llama.cpp and rdna-boosts, a body sewn together from the parts of
 others: hence the name.  The optimizations target dense models: on a MoE model the experts' matmuls stay on the
