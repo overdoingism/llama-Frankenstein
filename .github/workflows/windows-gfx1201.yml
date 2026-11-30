@@ -1,0 +1,139 @@
+# Windows build for gfx1201 (Radeon AI PRO R9700 / RX 9070 series): llama.cpp + llama-cpp-rdna-boosts + this repository's
+# patches, built with the ROCm 10.0.0 SDK for Windows (TheRock), packaged with the ROCm runtime DLLs, the hipBLASLt kernels for
+# gfx1201 and the licenses; a SHA-256 file and a build provenance attestation (`gh attestation verify <zip> --repo
+# overdoingism/llama-Frankenstein`) go with it.  No GPU is needed to build.  Written with Claude (AI).
+name: windows-gfx1201
+
+on:
+  workflow_dispatch:
+    inputs:
+      rdna_boosts:
+        description: "llama-cpp-rdna-boosts release tag the patches are applied on"
+        default: "v18-919794500-r382"
+  push:
+    branches: [ci-windows]
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+env:
+  RB_TAG: ${{ inputs.rdna_boosts || 'v18-919794500-r382' }}
+  FW_COMMIT: 9ba570e4fdabb73a816caf2e34d7c7930623e115   # frankenstein-wmma: FW1's code objects
+  FW_SHA256_V2: 2b886fff9281b41dd816efcd45a9cf7c9da1cc59cf1fe1cc49962093ee8e44a5
+  FW_SHA256_V2_GLU: 97882e976f1886c144c84d6b7dc1170caabbdafe09d95451a03855c23dc29276
+  ROCM_URL: https://stable.repo.amd.com/rocm/core/tarball/therock-dist-windows-gfx120X-all-10.0.0.tar.gz
+  ROCM_SHA256: 75da73c483cbc0456d9008f2079b333f4f9d3b7744705378ff8007e502ca38c5
+
+jobs:
+  build:
+    runs-on: windows-2022   # windows-latest (VS 2026, MSVC 14.51) failed every HIP file: see the commit
+    timeout-minutes: 360
+    steps:
+      - name: Git settings (the patches need LF line endings)
+        run: |
+          git config --global core.autocrlf false
+          git config --global user.name "ci"
+          git config --global user.email "ci@localhost"
+
+      - uses: actions/checkout@v4
+        with:
+          path: overdoing
+
+      - name: Sources (llama.cpp at the release's base, rdna-boosts, this repository's patches)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none https://github.com/stew675/llama-cpp-rdna-boosts rdna-boosts
+          git -C rdna-boosts checkout --quiet "$RB_TAG"
+          BASE=$(python -c "import json; print(json.load(open('rdna-boosts/release.json'))['base'])")
+          git clone --filter=blob:none https://github.com/ggml-org/llama.cpp llama.cpp
+          git -C llama.cpp checkout --quiet "$BASE"
+          cd llama.cpp
+          bash ../rdna-boosts/scripts/apply-all.sh .
+          # J2 v16 is two files: part b goes after J7 (it needs J4-J7's server and state code); FW1 last
+          for f in J1-919-attention-v5 J2-919-prefill-a-v16 J3-919-decode-v6 J4-919-sampling-v1 \
+                   J5-919-speculative-v3.1 J6-919-step-v11 J7-919-state-v3.2 J2-919-prefill-b-v16 FW1-919-wmma-v2; do
+            echo "applying $f.patch"
+            git apply "../overdoing/patches/$f.patch"
+          done
+          echo "SRC_REV=$(git rev-parse --short HEAD)+$(git -C ../overdoing rev-parse --short HEAD)" >> "$GITHUB_ENV"
+
+      - name: ROCm SDK for Windows (TheRock 10.0.0, gfx120X), checked against its SHA-256
+        shell: pwsh
+        run: |
+          $tar = Join-Path $env:RUNNER_TEMP "rocm.tar.gz"
+          curl.exe -fsSL -o $tar $env:ROCM_URL
+          $h = (Get-FileHash $tar -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne $env:ROCM_SHA256) { throw "ROCm tarball SHA-256 $h, expected $env:ROCM_SHA256" }
+          $root = Join-Path $env:RUNNER_TEMP "rocm"
+          New-Item -ItemType Directory -Force $root | Out-Null
+          tar -xzf $tar -C $root
+          Remove-Item $tar
+          "ROCM_ROOT=$root" | Out-File -Append $env:GITHUB_ENV
+
+      - name: frankenstein-wmma code objects (FW1), checked against their SHA-256
+        shell: pwsh
+        run: |
+          git clone --filter=blob:none https://github.com/overdoingism/frankenstein-wmma fwmma
+          git -C fwmma checkout --quiet $env:FW_COMMIT
+          $cl = Join-Path $env:ROCM_ROOT "lib\llvm\bin\clang.exe"
+          New-Item -ItemType Directory -Force fwmma\build | Out-Null
+          foreach ($k in @(@{ n = "frank_v2"; a = @("--frag") }, @{ n = "frank_v2_glu"; a = @("--frag", "--glu") })) {
+              python fwmma\tools\mkv1.py fwmma\kernels\ref626\frank626.s "fwmma\build\$($k.n).s" @($k.a)
+              if ($LASTEXITCODE -ne 0) { throw "mkv1.py $($k.n)" }
+              & $cl -x assembler -target amdgcn-amd-amdhsa -mcode-object-version=4 -mcpu=gfx1201 -c -o "fwmma\build\$($k.n).o" "fwmma\build\$($k.n).s"
+              & $cl -target amdgcn-amd-amdhsa -mcpu=gfx1201 -o "fwmma\build\$($k.n).co" "fwmma\build\$($k.n).o"
+              if ($LASTEXITCODE -ne 0) { throw "clang $($k.n)" }
+          }
+          foreach ($c in @(@("frank_v2", $env:FW_SHA256_V2), @("frank_v2_glu", $env:FW_SHA256_V2_GLU))) {
+              $h = (Get-FileHash "fwmma\build\$($c[0]).co" -Algorithm SHA256).Hash.ToLower()
+              if ($h -ne $c[1]) { throw "$($c[0]).co SHA-256 $h, expected $($c[1])" }
+          }
+          "FW_DIR=$((Resolve-Path fwmma\build).Path.Replace('\', '/'))" | Out-File -Append $env:GITHUB_ENV
+      - uses: ilammy/msvc-dev-cmd@v1   # rc.exe, mt.exe (the linker embeds an app manifest) and the Windows SDK libraries
+
+      - name: Configure and build
+        shell: pwsh
+        run: |
+          choco install ninja -y --no-progress | Out-Null
+          $r = $env:ROCM_ROOT
+          $env:HIP_PATH = $r; $env:ROCM_PATH = $r; $env:HIP_PLATFORM = "amd"
+          $env:HIP_DEVICE_LIB_PATH = "$r\lib\llvm\amdgcn\bitcode"; $env:PATH = "$r\bin;$env:PATH"
+          # on a failure the log's tail goes into an error annotation (the job logs need a sign-in to read, annotations do not)
+          function Fail($what, $log) {
+              # the failed commands and the first errors (the tail alone shows only the last of many), then the tail
+              $first = Select-String -Path $log -Pattern 'FAILED:|error:' | Select-Object -First 40 | ForEach-Object { $_.Line }
+              $t = (($first + '----- tail -----' + (Get-Content $log -Tail 30)) -join "`n").Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+              Write-Output "::error title=$what::$t"
+              exit 1
+          }
+          $log = Join-Path $env:RUNNER_TEMP "configure.log"
+          cmake -S llama.cpp -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            -DGGML_HIP=ON -DGPU_TARGETS=gfx1201 -DAMDGPU_TARGETS=gfx1201 -DGGML_HIP_NO_VMM=ON `
+            -DGGML_BACKEND_DL=ON -DGGML_NATIVE=OFF -DGGML_CPU=ON `
+            "-DCMAKE_PREFIX_PATH=$r" "-DHIP_PATH=$r" `
+            "-DCMAKE_C_COMPILER=$r\lib\llvm\bin\clang.exe" "-DCMAKE_CXX_COMPILER=$r\lib\llvm\bin\clang++.exe" `
+            "-DCMAKE_HIP_COMPILER=$r\lib\llvm\bin\clang.exe" "-DCMAKE_C_FLAGS=-Wno-error=incompatible-pointer-types" `
+            "-DGGML_HIP_FRANK_WMMA_DIR=$env:FW_DIR" *>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { Fail "configure failed" $log }
+          $log = Join-Path $env:RUNNER_TEMP "build.log"
+          cmake --build build --config Release -j 4 --target llama-server llama-cli llama-bench *>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { Fail "build failed" $log }
+
+      - name: Package
+        shell: pwsh
+        run: overdoing\packaging\windows\package.ps1 -Build build\bin -Rocm $env:ROCM_ROOT -Out dist -Name "llama-Frankenstein-$env:RB_TAG-win-gfx1201"
+
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: llama-Frankenstein-${{ env.RB_TAG }}-win-gfx1201
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          retention-days: 30
