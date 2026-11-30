@@ -1,7 +1,8 @@
 # Structure
 
 What each group in [`patches/`](patches) contains, its switches (default in brackets), where its ideas and code come
-from, the lossy parts with their KLD, and the change log.  The short table is in the [README](README.md#structure).
+from, and the lossy parts with their KLD.  The short table is in the [README](README.md#structure); the change log is
+[HISTORY.md](HISTORY.md).
 Written with Claude (AI).
 
 The seven groups follow the order of inference.  Each is one patch, `J<n>-919-<part>-v<version>.patch`, except J2, which
@@ -24,8 +25,8 @@ KLD as multiples of the run-to-run floor (zh / en): Qwen3.8-27B official UD-Q5_K
 48K-token prefix, against the same build with every switch off.  Generation = the largest of the decode / verify widths 1, 6
 and 16; prompt processing = one 400-token batch.  Floor: generation 0.0017 / 0.0005, prompt processing 0.0057 / 0.0011.
 Speed: the part against the defaults without it (prefill t/s gained; decode time per step saved), 8K / 32K / 110K prompts.
-Measured 2026-11-09 on r235 with a 48K prefix (the norm lock, a default from r327 until J2 v13 removed it: below); the defaults on r269 at 8K and 32K:
-the README's [Performance](README.md#performance).
+Measured 2026-11-09 on r235 with a 48K prefix (the norm lock, a default from r327 until J2 v13 removed it: below); the defaults on r382 at 8K and 32K:
+[HISTORY.md](HISTORY.md#2026-11-30-performance-measured-on-r382).
 
 | part | group | KLD, generation | KLD, prompt processing | speed |
 |---|---|---|---|---|
@@ -319,18 +320,4 @@ to z-lab for the DFlash2 draft models; and to the authors of the papers above.
 
 ## Change log
 
-**2026-11-30: a fresh start** on rdna-boosts `v18-919794500-r382` (llama.cpp `919794500`): J1 v5, J2 v16, J3 v6, J4 v1,
-J5 v3.1, J6 v11, J7 v3.2, FW1 v2.  This repository starts again from this commit; the versions published before it
-(2026-10-07 to 2026-11-29) are archived.  Against the last of them:
-
-- J3 v6: mmvk's K-quant and IQ4_XS block dot products are llama.cpp's own `vecdotq.cuh` functions, called as they are
-  ([above](#j3-decode--verify)); mmvk keeps its layout (1-8 tokens per weight read, several rows per lane group, one launch
-  for the matmuls that read one input).  Decode values change in the last bits; per step 0.6 % faster at 8K and 0.2 % at
-  110K (UD-Q4_K_XL).
-- FW1 v2: M4's GEMMs on the same kernels, and an MXFP4 SwiGLU as the one GEMM ([above](#fw1-k1s-and-m4s-gemms-from-frankenstein-wmma));
-  bit-identical, prefill +8.5 to +13.7 % on an MXFP4 Qwen3.8-27B.
-- rdna-boosts r382: its NVFP4 small-batch matmul (MMB) is faster; bit-identical.
-
-On r382 these groups give the same output as on r381: 22 server requests (UD-Q4_K_XL, 2 slots) word for word, and at 48K
-(zh / en) the same tokens and log-probs; decode per step 38.14 / 38.13 ms at 8K and 45.95 / 45.94 ms at 110K (r382 / r381).
-The 32K prompt: [README](README.md#since-the-table).
+Moved to [HISTORY.md](HISTORY.md).

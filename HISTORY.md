@@ -1,0 +1,55 @@
+# History
+
+Every update of this repository, newest first.  The short table is in the [README](README.md#history).  Written with
+Claude (AI).
+
+## 2026-11-30: Performance measured on r382
+
+The README's [Performance](README.md#performance) measured again, on this set (J1 v5, J2 v16, J3 v6, J4 v1, J5 v3.1, J6
+v11, J7 v3.2 and FW1 v2 on `v18-919794500-r382`) with the command under [Run and switches](README.md#run-and-switches)
+and no switch set.  The README now shows the speed of two models, UD-Q5_K_M and MXFP4; the KLD moved here, and the change
+log moved here from [STRUCTURE.md](STRUCTURE.md).
+
+| model | prompt | prefill t/s | decode t/s | ms per decode step | drafts accepted / drafted |
+|---|---|---|---|---|---|
+| UD-Q5_K_M (official) | 8K | 2982 | 69.9 | 41.30 | 335 / 877 |
+| UD-Q5_K_M (official) | 32K | 2797 | 61.6 | 43.42 | 321 / 944 |
+| MXFP4 | 8K | 3286 | 88.3 | 33.26 | 338 / 855 |
+| MXFP4 | 32K | 3043 | 76.3 | 35.23 | 322 / 935 |
+
+- Speed: the prompts and rounds under the README's table; the 3 rounds gave the same tokens, spread 0.03-0.31 %.
+- `FRANK_ALL=0` is stock rdna-boosts r382: with a `q8_0` cache and the draft model (and `ROCBLAS_USE_HIPBLASLT=0` in both,
+  as hipBLASLt otherwise draws an F32 GEMM solution per process), the same 512 tokens and the same accepted drafts as stock
+  r382 for both prompts.
+
+KLD (UD-Q5_K_M): the mean per token without the largest one, over 400 teacher-forced tokens after an 8K / 32K prefix of a
+Chinese and an English text, against `FRANK_ALL=0` (stock r382 gives 0 against it at every width).  In brackets, the
+multiple of the floor: the same comparison for one bit of K changed in an emulated build, at the same batch width.
+Generation: of the batches of 1, 6 and 16 tokens (decode, DFlash2 verification, n-gram verification) the one furthest above
+its floor; prompt processing: one 400-token batch, as in tools that score every token of a prompt.
+
+| prefix | KLD, generation (zh / en) | KLD, prompt processing (zh / en) |
+|---|---|---|
+| 8K | 0.0042 (1.5×) / 0.0018 (2.3×) | 0.040 (5.1×) / 0.0076 (5.4×) |
+| 32K | 0.0035 (1.4×) / 0.0008 (1.4×) | 0.038 (5.4×) / 0.0024 (3.5×) |
+
+Floor, generation: 0.0028 / 0.0008 (8K), 0.0026 / 0.0006 (32K); prompt processing: 0.0079 / 0.0014 (8K), 0.0071 / 0.0007
+(32K).
+
+## 2026-11-30: a fresh start
+
+On rdna-boosts `v18-919794500-r382` (llama.cpp `919794500`): J1 v5, J2 v16, J3 v6, J4 v1,
+J5 v3.1, J6 v11, J7 v3.2, FW1 v2.  This repository starts again from this commit; the versions published before it
+(2026-10-07 to 2026-11-29) are archived.  Against the last of them:
+
+- J3 v6: mmvk's K-quant and IQ4_XS block dot products are llama.cpp's own `vecdotq.cuh` functions, called as they are
+  ([STRUCTURE.md](STRUCTURE.md#j3-decode--verify)); mmvk keeps its layout (1-8 tokens per weight read, several rows per lane group, one launch
+  for the matmuls that read one input).  Decode values change in the last bits; per step 0.6 % faster at 8K and 0.2 % at
+  110K (UD-Q4_K_XL).
+- FW1 v2: M4's GEMMs on the same kernels, and an MXFP4 SwiGLU as the one GEMM ([STRUCTURE.md](STRUCTURE.md#fw1-k1s-and-m4s-gemms-from-frankenstein-wmma));
+  bit-identical, prefill +8.5 to +13.7 % on an MXFP4 Qwen3.8-27B.
+- rdna-boosts r382: its NVFP4 small-batch matmul (MMB) is faster; bit-identical.
+
+On r382 these groups give the same output as on r381: 22 server requests (UD-Q4_K_XL, 2 slots) word for word, and at 48K
+(zh / en) the same tokens and log-probs; decode per step 38.14 / 38.13 ms at 8K and 45.95 / 45.94 ms at 110K (r382 / r381).
+Speed: [Performance measured on r382](#2026-11-30-performance-measured-on-r382).

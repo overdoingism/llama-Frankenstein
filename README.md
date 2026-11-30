@@ -41,53 +41,31 @@ order: J1, J2 part a, J3, J4, J5, J6, J7, J2 part b, FW1.
 | J7 | state between requests | prompt cache and context checkpoints in pinned memory, saved in the background, cut on the batch grid | speed |
 | FW1 | prefill (K1's and M4's GEMMs) | K1's and M4's fp8 GEMMs on frankenstein-wmma's kernels, their operands written in the WMMA fragment layout (no LDS in the main loop); a SwiGLU's gate and up matmuls and the GLU as one GEMM.  Bit-identical to hipBLASLt; on by default with one gfx1201 when built with `GGML_HIP_FRANK_WMMA_DIR` | speed |
 
-What each group contains, its switches, sources and references, the lossy parts with their KLD, and the change log:
+What each group contains, its switches, sources and references, and the lossy parts with their KLD:
 [STRUCTURE.md](STRUCTURE.md).
 
 ## Performance
 
-Qwen3.8-27B, official UD-Q5_K_M, R9700, Linux; this repo's defaults and the command under
-[Run and switches](#run-and-switches).
+Qwen3.8-27B on a Radeon AI PRO R9700, Linux: this repo's defaults and the command under
+[Run and switches](#run-and-switches) (for MXFP4 only the model changes).
 
-| prompt | prefill t/s | decode t/s | KLD, generation (zh / en) | KLD, prompt processing (zh / en) |
-|---|---|---|---|---|
-| 8K | 2938 | 71.0 | 0.0043 (1.6×) / 0.0026 (3.3×) | 0.038 (4.8×) / 0.0075 (5.3×) |
-| 32K | 2742 | 63.5 | 0.0043 (1.7×) / 0.0007 (1.7×) | 0.037 (5.2×) / 0.0027 (3.9×) |
+| model | prefill t/s, 8K / 32K | decode t/s, 8K / 32K |
+|---|---|---|
+| UD-Q5_K_M (official) | 2982 / 2797 | 69.9 / 61.6 |
+| MXFP4 | 3286 / 3043 | 88.3 / 76.3 |
 
-- Speed: a public-domain novel (PG-19 #4047, *The Leavenworth Case*) and a request for a review, 8,163 and 32,709 tokens;
-  prefill without the prompt cache, decode 512 greedy tokens with the DFlash2 draft; median of 3 rounds after a warm-up
-  (the rounds gave the same tokens; spread under 0.6 %).  Measured 2026-11-13.
-- KLD: the mean per token (without the largest one) over 400 teacher-forced tokens after an 8K / 32K prefix of a Chinese and
-  an English text, against the same build with every switch off.  That build is plain rdna-boosts: its 512 decoded tokens
-  are the same as stock r269's with the draft, and its KLD to stock r269 is 0.  In brackets, the multiple of the floor: the
-  same comparison for one bit of K changed in an emulated build, at the same batch width.  Generation: batches of 1, 6 and
-  16 tokens (decode, DFlash2 verification, n-gram verification), the one furthest above its floor; here always 1 and 6,
-  which give the same bits.  Prompt processing: one 400-token batch, as in tools that score every token of a prompt (a
-  reply's first token comes from a decode-sized batch: the prompt tail, J2).  Floor, generation: 0.0028 / 0.0008 (8K),
-  0.0026 / 0.0004 (32K); prompt processing: 0.0079 / 0.0014 (8K), 0.0071 / 0.0007 (32K).
+A public-domain novel (PG-19 #4047, *The Leavenworth Case*) and a request for a review, 8,163 and 32,709 tokens; prefill
+without the prompt cache, decode 512 greedy tokens with the DFlash2 draft; median of 3 rounds after a warm-up (the rounds
+gave the same tokens; spread under 0.4 %).  Measured 2026-11-30 on `v18-919794500-r382`.
 
-### Since the table
+## History
 
-The table above was measured on r269 (2026-11-13), with the groups as they were then.  The set now is J1 v5, J2 v16, J3 v6,
-J4 v1, J5 v3.1, J6 v11, J7 v3.2 and FW1 v2 on r382; the details are in the [change log](STRUCTURE.md#change-log) and in
-each group's section of [STRUCTURE.md](STRUCTURE.md).  What differs from the table's set:
+| date | update |
+|---|---|
+| 2026&#8209;11&#8209;30 | [A fresh start](HISTORY.md#2026-11-30-a-fresh-start): J1-J7 and FW1 on `v18-919794500-r382` |
+| 2026&#8209;11&#8209;30 | Latest minor update: [Performance measured on r382](HISTORY.md#2026-11-30-performance-measured-on-r382) |
 
-- Output: the fp8 scales of K1, M4 and F8 are powers of two (J2 v15; qgate passes, KLD 1.33× / 1.10× the floor, zh / en;
-  `FRANK_FP8_POW2=0` gives the earlier text); IQ4_XS / IQ4_NL / MXFP4 / NVFP4 weights take mmvk (J3 v5.4, v5.5) and
-  mmvk's block dot products are llama.cpp's (J3 v6): decode values change in the last bits ([lossy parts](STRUCTURE.md#lossy-parts)).
-- Speed: FW1 (K1's GEMMs on frankenstein-wmma's kernels) prefill +2.6 to +2.9 % on UD-Q4_K_XL, and with M4 (FW1 v2)
-  +8.5 to +13.7 % on an MXFP4 model; a Gated DeltaNet prefill kernel of our own (J2 v10); decode per step a few tenths of
-  a percent faster (J3 v5.4 to v6).
-- The 32K prompt (UD-Q5_K_M, prefill / decode t/s, as in the table): 2798 / 61.3 on r382 (43.4 ms per decode step; the last version before, on r381: 2799 / 62.4 at 44.0 ms; the text differs, and decode t/s also follows the draft acceptance).  An MXFP4 Qwen3.8-27B: 3045 / 75.4 (r381: 2770 / 75.2).
-
-### History
-
-| date | build | prefill 8K / 32K | decode 8K / 32K | KLD 32K, generation / prompt processing (zh / en) |
-|---|---|---|---|---|
-| 2026&#8209;11&#8209;30 | J1-J7 + FW1 on `v18-919794500-r382` | — / 2798 | — / 61.3 | — |
-
-The versions published here before (2026-10-07 to 2026-11-29, including the 2026-11-13 set the table was measured on) are
-archived.
+Every update in detail: [HISTORY.md](HISTORY.md).
 
 ## Reproduction conditions
 
@@ -148,7 +126,7 @@ mmap) they count against the driver's limit.
 **Switches.**  Every part has an environment variable, read once at startup.  Everything is on by default, the lossy K1,
 F8 and M4 included (they are part of what the numbers above measure), except the parts marked opt-in.
 `0` turns a part off; `FRANK_ALL=0` turns off every part that changes values or the order of work, and that build is the
-KLD reference above.  Every switch, its values and its default: [SWITCHES.md](SWITCHES.md).
+reference of the KLD figures ([STRUCTURE.md](STRUCTURE.md#lossy-parts), [HISTORY.md](HISTORY.md)).  Every switch, its values and its default: [SWITCHES.md](SWITCHES.md).
 
 **What to check at run time:**
 

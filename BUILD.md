@@ -168,5 +168,5 @@ Windows:
 - The ROCm libraries the binary loads (Linux: `ldd`; Windows: the DLLs found next to the `.exe` or in `PATH`) are the
   10.0.0 ones.
 - With a model, the startup log lines listed under [Run and switches](README.md#run-and-switches).
-- The KLD reference of the README is the same binary with `FRANK_ALL=0`.  With a `q8_0` cache it gives the same greedy
+- The KLD reference ([STRUCTURE.md](STRUCTURE.md#lossy-parts), [HISTORY.md](HISTORY.md)) is the same binary with `FRANK_ALL=0`.  With a `q8_0` cache it gives the same greedy
   tokens as plain rdna-boosts (the tree after `apply-all.sh`, built the same way).
