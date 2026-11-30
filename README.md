@@ -164,6 +164,13 @@ KLD reference above.  Every switch, its values and its default: [SWITCHES.md](SW
   memory, which is RAM, not spilled VRAM: J7's prompt-cache and checkpoint pools (about 13 GiB with this command) and the
   mapped token embedding (0.8 GiB).
 
+## Timestamp
+
+The first commit of this history, `0c52fb8fe1d970ca84296cf4468e52ebd334807a`, is timestamped: a manifest of the sha256 of
+its `git archive` and of each of its files carries RFC 3161 timestamps (FreeTSA, DigiCert) and an OpenTimestamps proof, all
+in the branch [`stamps`](https://github.com/overdoingism/llama-Frankenstein/tree/stamps/stamps/0c52fb8fe1d9).  The
+manifest's sha256: `c00eb793b147159093f46ed436aa7ec03117dc1f4c065460c3b58c6c45ad17fd`.
+
 ## Notice
 
 These patches are offered for research and evaluation.  Every part can be turned off with its switch
