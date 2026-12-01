@@ -3,6 +3,28 @@
 Every update of this repository, newest first.  The short table is in the [README](README.md#history).  Written with
 Claude (AI).
 
+## 2026-12-01: rdna-boosts r383, J1 v6 and J6 v12
+
+Version `2026120123`.  On rdna-boosts `v18-919794500-r383` (llama.cpp `919794500`): J1 v6, J2 v16, J3 v6, J4 v1,
+J5 v3.1, J6 v12, J7 v3.2, FW1 v2.
+
+- rdna-boosts r383 re-cuts its release into layer blocks and moves code into new source files, with the same function.
+  The patch files follow it: J1's per-layer cache types now go through rdna-boosts' `kv_pool_layer_tables()`, and J7's
+  state functions sit in `llama-state-pipe.cpp`, where rdna-boosts moved the state copies.  Otherwise the changed lines
+  are those of r382, so the other groups keep their versions.
+- J1 v6: on a `q8_0r` cache a draft's verification of 9-31 tokens keeps the packed KQ mask and runs on the `q8_0r`
+  kernel instead of f16 copies of K and V (`FRANK_FA_Q8R_PACKED`, [STRUCTURE.md](STRUCTURE.md#j1-attention)).  Without
+  J6's loop (several GPUs, or the loop off) a 103K-token copy task with n-gram drafts decodes 26 % faster (UD-Q4_K_XL,
+  65.5 against 84.2 ms per step); with the loop, the same output.
+- J6 v12: the cells the loop writes carry their M-RoPE positions, so a later prompt on the same sequence keeps the mask
+  derived on the device ([STRUCTURE.md](STRUCTURE.md#j6-step-issue)): a 6,001-token second-turn prompt 5.53 → 3.52 s
+  (-36.5 %), and no 0.25 GiB VRAM growth.  That prompt's values move in the last digits (the derived and the ordinary
+  mask are not bit-identical; the text was the same).
+
+On r383 with J1 v6 and J6 v12, 22 server requests (UD-Q4_K_XL, 2 slots, the GPU-resident loop) gave the same text as
+version `2026113013` on r382, and at 48K (zh / en) the same tokens and log-probs; decode per step 38.10 ms at 8K and
+45.99 ms at 110K, as on r382.  The README's [Performance](README.md#performance) was not measured again.
+
 ## 2026-11-30: Performance measured on r382
 
 The README's [Performance](README.md#performance) measured again, on this set (J1 v5, J2 v16, J3 v6, J4 v1, J5 v3.1, J6

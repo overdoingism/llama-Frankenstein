@@ -416,7 +416,7 @@ index 011ea3f44..97e88b0b5 100644
              struct llama_context * ctx,
                           uint8_t * dst,
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index 3938c9d51..5b74709c1 100644
+index 645438b53..0388882c5 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
 @@ -23,6 +23,7 @@
@@ -436,7 +436,7 @@ index 3938c9d51..5b74709c1 100644
      for (auto & be : state_pipe_evs) {
          for (ggml_backend_event_t ev : be.second) {
              if (ev != nullptr) {
-@@ -2066,6 +2069,7 @@ bool llama_context::memory_update(bool optimize) {
+@@ -1951,6 +1954,7 @@ bool llama_context::memory_update(bool optimize) {
          gf_res_prev_active = nullptr;
          gf_res_prev_active_alt = nullptr;
  
@@ -444,7 +444,7 @@ index 3938c9d51..5b74709c1 100644
          if (!mctx->apply()) {
              LLAMA_LOG_ERROR("%s: failed to apply memory update\n", __func__);
          }
-@@ -3041,6 +3045,9 @@ bool llama_context::set_adapter_cvec(
+@@ -2926,6 +2930,9 @@ bool llama_context::set_adapter_cvec(
      static const size_t GGML_DROP_RESERVE_SLACK_BYTES = (size_t) 512 << 20;
  
  llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype, llama_memory_context_i * mctx, ggml_status & ret) {
@@ -454,7 +454,7 @@ index 3938c9d51..5b74709c1 100644
      if (mctx && !mctx->apply()) {
          LLAMA_LOG_ERROR("%s: failed to apply memory context\n", __func__);
          ret = GGML_STATUS_FAILED;
-@@ -5037,20 +5044,79 @@ private:
+@@ -4922,20 +4929,79 @@ private:
  // synchronous read costs a device sync plus a bounce through the shared pinned chunk.  Instead, queue them all
  // as async copies into one reused pinned staging area, synchronize each backend once, and copy to the caller's
  // buffer on the host.  Restores are batched the same way through the same stage (llama_io_read_host, below;
@@ -539,7 +539,7 @@ index 3938c9d51..5b74709c1 100644
  }
  
  // Pipelined batched state copies (fold r151, PR #233).  The batched copy ran the host memcpy into/out of the
-@@ -5315,6 +5381,8 @@ static bool llama_state_copy_bounces(ggml_backend_buffer_t buf) {
+@@ -5200,6 +5266,8 @@ static bool llama_state_copy_bounces(ggml_backend_buffer_t buf) {
  }
  
  class llama_io_write_host : public llama_io_write_i {
@@ -548,7 +548,7 @@ index 3938c9d51..5b74709c1 100644
  public:
      llama_io_write_host(
              uint8_t * p, size_t len, llama_context * lctx = nullptr) : ptr(p), base_ptr(p), buf_size(len), lctx(lctx) {}
-@@ -5503,37 +5571,150 @@ public:
+@@ -5388,37 +5456,150 @@ public:
          return true;
      }
  
@@ -706,7 +706,7 @@ index 3938c9d51..5b74709c1 100644
          for (size_t g = 0; piped && g < n_grp; ++g) {
              for (size_t i = grp[g]; piped && i < grp[g + 1]; ++i) {
                  bool seen = false;
-@@ -5553,8 +5734,8 @@ public:
+@@ -5438,8 +5619,8 @@ public:
          size_t off = 0;
          for (size_t g = 0; g < n_grp; ++g) {
              for (size_t i = grp[g]; i < grp[g + 1]; ++i) {
@@ -717,7 +717,7 @@ index 3938c9d51..5b74709c1 100644
              }
              if (piped) {
                  for (const auto & be : grp_ev[g]) {
-@@ -5566,43 +5747,35 @@ public:
+@@ -5451,43 +5632,35 @@ public:
              llama_state_sync_all(bks);
          }
          size_t stage_off = 0;
@@ -784,7 +784,7 @@ index 3938c9d51..5b74709c1 100644
          }
          return true;
      }
-@@ -5680,6 +5853,8 @@ private:
+@@ -5565,6 +5738,8 @@ private:
  };
  
  class llama_io_read_host : public llama_io_read_i {
@@ -793,7 +793,7 @@ index 3938c9d51..5b74709c1 100644
  public:
      llama_io_read_host(const uint8_t * p, size_t len, llama_context * lctx = nullptr) : ptr(p), base_ptr(p), lctx(lctx), buf_size(len) {}
  
-@@ -5852,38 +6027,90 @@ public:
+@@ -5737,38 +5912,90 @@ public:
          for (const auto & r : rinfos) {
              total += r.size;
          }
@@ -896,7 +896,7 @@ index 3938c9d51..5b74709c1 100644
          }
          static const bool st_timing = getenv("LLAMA_STATE_TIMING") != nullptr;
          const int n_copy_threads = llama_state_copy_threads(total);
-@@ -5891,21 +6118,11 @@ public:
+@@ -5776,21 +6003,11 @@ public:
          for (size_t g = 0; g + 1 < grp.size(); ++g) {
              llama_state_copy_pieces(pcs, grp[g], grp[g + 1], n_copy_threads);
              for (size_t i = grp[g]; i < grp[g + 1]; ++i) {
@@ -920,98 +920,7 @@ index 3938c9d51..5b74709c1 100644
                             total / 1048576.0, grp.size() - 1, (ggml_time_us() - t_pack) / 1e3);
          }
          llama_state_sync_all(bks);   // the stage is reused by the next state copy on this context
-@@ -6417,7 +6634,7 @@ uint8_t * llama_context::state_stage(size_t size) {
-     if (buf_state_stage == nullptr || ggml_backend_buffer_get_size(buf_state_stage.get()) < size) {
-         buf_state_stage.reset();
-         // the pinned type of the output device (the first simple device of a meta device), as for the outputs
--        // Fold (r96, PR #189): retained after the save (see the note above `llama_state_async_enabled`); it only
-+        // Fold (r96, PR #189): retained after the save (see the note above `llama_state_async_on`); it only
-         // ever grows, so a small save after a large one keeps the large allocation.
-         auto * dev = model.dev_output();
-         ggml_backend_buffer_type_t buft = dev ? ggml_backend_dev_host_buffer_type(dev) : nullptr;
-@@ -6669,6 +6886,81 @@ ggml_backend_event_t llama_context::state_pipe_event(ggml_backend_t backend, siz
-     return evs[group];
- }
- 
-+// LLAMA_STATE_SEQ_FLAGS_ASYNC: the host copy of a save runs on a worker thread.  One at a time per context: it reads the
-+// stage and the pipe events, which the next state call reuses, so every state call waits for it first
-+void llama_context::state_copy_defer(std::function<void()> copy) {
-+    state_wait();
-+    state_pending = std::async(std::launch::async, std::move(copy));
-+    state_async_n++;
-+}
-+
-+bool llama_context::state_is_pending() {
-+    return state_pending.valid() && state_pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
-+}
-+
-+// FRANK_STATE_COPY_GUARD (on unless 0; it changes no value, so FRANK_ALL=0 leaves it on): llama.h's contract for
-+// LLAMA_STATE_SEQ_FLAGS_COPY_STREAM is that the saving sequence's cells stay where they are until its copies have landed,
-+// but a ubatch of two or more OTHER sequences can move them -- llama_memory_recurrent::find_slot gathers a ubatch's
-+// recurrent cells into one range and swaps out the cell there even when its sequence is not in the ubatch, and the graph
-+// then moves the states (tools/state-async-check, 11-26: 3 of 3 such saves held a wrong recurrent state; 0 of 6 with one
-+// other sequence or none) -- and a memory update (a shift, a copy) may move any cell.  Those wait for the copies first.
-+// A copy still running at that point is rare (a prompt-cache save of one slot while the others batch together), and the
-+// wait is only the rest of it.
-+void llama_context::state_copy_guard(const char * what) {
-+    if (state_copy_stream_ticket == 0) {
-+        return;
-+    }
-+    static const bool on = [] {
-+        const char * e = getenv("FRANK_STATE_COPY_GUARD");
-+        return e == nullptr || atoi(e) != 0;
-+    }();
-+    const bool landed = state_copy_stream_ticket < state_async_n || !state_is_pending();
-+    if (!landed) {
-+        if (!on) {
-+            return;
-+        }
-+        static int n_logged = 0;
-+        if (n_logged < 8) {
-+            n_logged++;
-+            LLAMA_LOG_WARN("%s: %s waits for a state copy still running on the copy stream (FRANK_STATE_COPY_GUARD)%s\n",
-+                           __func__, what, n_logged == 8 ? "; not logged again" : "");
-+        }
-+        state_wait();
-+    }
-+    state_copy_stream_ticket = 0;
-+}
-+
-+ggml_backend_t llama_context::state_copy_backend(ggml_backend_t backend) {
-+    ggml_backend_dev_t dev = backend ? ggml_backend_get_device(backend) : nullptr;
-+    if (dev == nullptr || ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_CPU) {
-+        return nullptr;
-+    }
-+    for (auto & [d, b] : state_copy_backends) {
-+        if (d == dev) {
-+            return b.get();
-+        }
-+    }
-+    ggml_backend_dev_props props;
-+    ggml_backend_dev_get_props(dev, &props);
-+    ggml_backend_t b = props.caps.async && props.caps.events ? ggml_backend_dev_init(dev, nullptr) : nullptr;
-+    if (b != nullptr) {
-+        state_copy_backends.emplace_back(dev, ggml_backend_ptr(b));
-+        return b;
-+    }
-+    state_copy_backends.emplace_back(dev, ggml_backend_ptr(nullptr));   // asked once: the copies stay on the context's stream
-+    return nullptr;
-+}
-+
-+void llama_context::state_wait() {
-+    if (state_pending.valid()) {
-+        try {
-+            state_pending.get();
-+        } catch (const std::exception & err) {
-+            LLAMA_LOG_ERROR("%s: asynchronous state copy failed: %s\n", __func__, err.what());
-+        }
-+    }
-+}
-+
- ggml_backend_t llama_context::state_backend(const ggml_tensor * t) {
-     ggml_backend_buffer_t buf = t->view_src ? t->view_src->buffer : t->buffer;
-     if (buf == nullptr) {
-@@ -6694,6 +6986,7 @@ size_t llama_context::state_get_size() {
+@@ -6309,6 +6526,7 @@ size_t llama_context::state_get_size() {
  }
  
  size_t llama_context::state_get_data(uint8_t * dst, size_t size) {
@@ -1019,7 +928,7 @@ index 3938c9d51..5b74709c1 100644
      llama_io_write_host io(dst, size, this);
      try {
          return state_write_data(io);
-@@ -6704,6 +6997,7 @@ size_t llama_context::state_get_data(uint8_t * dst, size_t size) {
+@@ -6319,6 +6537,7 @@ size_t llama_context::state_get_data(uint8_t * dst, size_t size) {
  }
  
  size_t llama_context::state_set_data(const uint8_t * src, size_t size) {
@@ -1027,7 +936,7 @@ index 3938c9d51..5b74709c1 100644
      llama_io_read_host io(src, size, this);
      try {
          return state_read_data(io);
-@@ -6730,6 +7024,19 @@ size_t llama_context::state_seq_get_size(llama_seq_id seq_id, llama_state_seq_fl
+@@ -6345,6 +6564,19 @@ size_t llama_context::state_seq_get_size(llama_seq_id seq_id, llama_state_seq_fl
  }
  
  size_t llama_context::state_seq_get_data(llama_seq_id seq_id, uint8_t * dst, size_t size, llama_state_seq_flags flags) {
@@ -1047,7 +956,7 @@ index 3938c9d51..5b74709c1 100644
      std::unique_ptr<llama_io_write_i> io;
      if (flags & LLAMA_STATE_SEQ_FLAGS_ON_DEVICE) {
          io = std::make_unique<llama_io_write_device>(dst, size, mem_storage[seq_id], this);
-@@ -6744,11 +7051,22 @@ size_t llama_context::state_seq_get_data(llama_seq_id seq_id, uint8_t * dst, siz
+@@ -6359,11 +6591,22 @@ size_t llama_context::state_seq_get_data(llama_seq_id seq_id, uint8_t * dst, siz
          return state_seq_write_data(*io, seq_id, flags);
      } catch (const std::exception & err) {
          LLAMA_LOG_ERROR("%s: error saving state: %s\n", __func__, err.what());
@@ -1070,7 +979,7 @@ index 3938c9d51..5b74709c1 100644
      std::unique_ptr<llama_io_read_i> io;
      if (flags & LLAMA_STATE_SEQ_FLAGS_ON_DEVICE) {
          // create a temporary io to read the magic and the src seq_id
-@@ -6789,6 +7107,7 @@ size_t llama_context::state_seq_set_data(llama_seq_id seq_id, const uint8_t * sr
+@@ -6404,6 +6647,7 @@ size_t llama_context::state_seq_set_data(llama_seq_id seq_id, const uint8_t * sr
  }
  
  bool llama_context::state_load_file(const char * filepath, llama_token * tokens_out, size_t n_token_capacity, size_t * n_token_count_out) {
@@ -1078,7 +987,7 @@ index 3938c9d51..5b74709c1 100644
      llama_file file(filepath, "rb");
  
      // sanity checks
-@@ -6832,6 +7151,7 @@ bool llama_context::state_load_file(const char * filepath, llama_token * tokens_
+@@ -6447,6 +6691,7 @@ bool llama_context::state_load_file(const char * filepath, llama_token * tokens_
  }
  
  bool llama_context::state_save_file(const char * filepath, const llama_token * tokens, size_t n_token_count) {
@@ -1086,7 +995,7 @@ index 3938c9d51..5b74709c1 100644
      llama_file file(filepath, "wb");
  
      file.write_u32(LLAMA_SESSION_MAGIC);
-@@ -6849,6 +7169,7 @@ bool llama_context::state_save_file(const char * filepath, const llama_token * t
+@@ -6464,6 +6709,7 @@ bool llama_context::state_save_file(const char * filepath, const llama_token * t
  }
  
  size_t llama_context::state_seq_load_file(llama_seq_id seq_id, const char * filepath, llama_token * tokens_out, size_t n_token_capacity, size_t * n_token_count_out) {
@@ -1094,7 +1003,7 @@ index 3938c9d51..5b74709c1 100644
      llama_file file(filepath, "rb");
  
      // version checks
-@@ -6903,6 +7224,7 @@ size_t llama_context::state_seq_load_file(llama_seq_id seq_id, const char * file
+@@ -6518,6 +6764,7 @@ size_t llama_context::state_seq_load_file(llama_seq_id seq_id, const char * file
  }
  
  size_t llama_context::state_seq_save_file(llama_seq_id seq_id, const char * filepath, const llama_token * tokens, size_t n_token_count) {
@@ -1102,7 +1011,7 @@ index 3938c9d51..5b74709c1 100644
      llama_file file(filepath, "wb");
  
      file.write_u32(LLAMA_STATE_SEQ_MAGIC);
-@@ -6968,6 +7290,10 @@ size_t llama_context::state_read_data(llama_io_read_i & io) {
+@@ -6583,6 +6830,10 @@ size_t llama_context::state_read_data(llama_io_read_i & io) {
      return io.n_bytes();
  }
  
@@ -1113,7 +1022,7 @@ index 3938c9d51..5b74709c1 100644
  size_t llama_context::state_seq_write_data(llama_io_write_i & io, llama_seq_id seq_id, llama_state_seq_flags flags) {
      if (memory) {
          memory->state_write(io, seq_id, flags);
-@@ -8178,11 +8504,32 @@ size_t llama_state_seq_get_size_ext(llama_context * ctx, llama_seq_id seq_id, ll
+@@ -7793,11 +8044,32 @@ size_t llama_state_seq_get_size_ext(llama_context * ctx, llama_seq_id seq_id, ll
      return ctx->state_seq_get_size(seq_id, flags);
  }
  
@@ -1229,10 +1138,10 @@ index b666a5b8b..166e05935 100644
  
      //
 diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
-index 8356dc40c..79eaee2d3 100644
+index 827fcb8c3..731e63139 100644
 --- a/src/llama-kv-cache.cpp
 +++ b/src/llama-kv-cache.cpp
-@@ -4481,6 +4481,39 @@ ggml_cgraph * llama_kv_cache::build_graph_shift(llm_graph_result * res, llama_co
+@@ -2604,6 +2604,39 @@ ggml_cgraph * llama_kv_cache::build_graph_shift(llm_graph_result * res, llama_co
      return gf;
  }
  
@@ -1273,10 +1182,10 @@ index 8356dc40c..79eaee2d3 100644
      // TODO: refactor [TAG_KV_CACHE_SHARE_CELLS]
      if (other) {
 diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
-index 930be9912..53129acff 100644
+index 2206b5068..159a8147d 100644
 --- a/src/llama-kv-cache.h
 +++ b/src/llama-kv-cache.h
-@@ -191,6 +191,7 @@ public:
+@@ -198,6 +198,7 @@ public:
      // state write/load
  
      void state_write(llama_io_write_i & io, llama_seq_id seq_id = -1, llama_state_seq_flags flags = 0) const override;
@@ -1394,6 +1303,101 @@ index 6b32ca1ff..f0dff3aa9 100644
      virtual void state_read (llama_io_read_i  & io, llama_seq_id seq_id = -1, llama_state_seq_flags flags = 0) = 0;
  };
  
+diff --git a/src/llama-state-pipe.cpp b/src/llama-state-pipe.cpp
+index d85b819a3..f8f04626f 100644
+--- a/src/llama-state-pipe.cpp
++++ b/src/llama-state-pipe.cpp
+@@ -40,7 +40,7 @@ uint8_t * llama_context::state_stage(size_t size) {
+     if (buf_state_stage == nullptr || ggml_backend_buffer_get_size(buf_state_stage.get()) < size) {
+         buf_state_stage.reset();
+         // the pinned type of the output device (the first simple device of a meta device), as for the outputs
+-        // Fold (r96, PR #189): retained after the save (see the note above `llama_state_async_enabled`); it only
++        // Fold (r96, PR #189): retained after the save (see the note above `llama_state_async_on`); it only
+         // ever grows, so a small save after a large one keeps the large allocation.
+         auto * dev = model.dev_output();
+         ggml_backend_buffer_type_t buft = dev ? ggml_backend_dev_host_buffer_type(dev) : nullptr;
+@@ -292,6 +292,81 @@ ggml_backend_event_t llama_context::state_pipe_event(ggml_backend_t backend, siz
+     return evs[group];
+ }
+ 
++// LLAMA_STATE_SEQ_FLAGS_ASYNC: the host copy of a save runs on a worker thread.  One at a time per context: it reads the
++// stage and the pipe events, which the next state call reuses, so every state call waits for it first
++void llama_context::state_copy_defer(std::function<void()> copy) {
++    state_wait();
++    state_pending = std::async(std::launch::async, std::move(copy));
++    state_async_n++;
++}
++
++bool llama_context::state_is_pending() {
++    return state_pending.valid() && state_pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
++}
++
++// FRANK_STATE_COPY_GUARD (on unless 0; it changes no value, so FRANK_ALL=0 leaves it on): llama.h's contract for
++// LLAMA_STATE_SEQ_FLAGS_COPY_STREAM is that the saving sequence's cells stay where they are until its copies have landed,
++// but a ubatch of two or more OTHER sequences can move them -- llama_memory_recurrent::find_slot gathers a ubatch's
++// recurrent cells into one range and swaps out the cell there even when its sequence is not in the ubatch, and the graph
++// then moves the states (tools/state-async-check, 11-26: 3 of 3 such saves held a wrong recurrent state; 0 of 6 with one
++// other sequence or none) -- and a memory update (a shift, a copy) may move any cell.  Those wait for the copies first.
++// A copy still running at that point is rare (a prompt-cache save of one slot while the others batch together), and the
++// wait is only the rest of it.
++void llama_context::state_copy_guard(const char * what) {
++    if (state_copy_stream_ticket == 0) {
++        return;
++    }
++    static const bool on = [] {
++        const char * e = getenv("FRANK_STATE_COPY_GUARD");
++        return e == nullptr || atoi(e) != 0;
++    }();
++    const bool landed = state_copy_stream_ticket < state_async_n || !state_is_pending();
++    if (!landed) {
++        if (!on) {
++            return;
++        }
++        static int n_logged = 0;
++        if (n_logged < 8) {
++            n_logged++;
++            LLAMA_LOG_WARN("%s: %s waits for a state copy still running on the copy stream (FRANK_STATE_COPY_GUARD)%s\n",
++                           __func__, what, n_logged == 8 ? "; not logged again" : "");
++        }
++        state_wait();
++    }
++    state_copy_stream_ticket = 0;
++}
++
++ggml_backend_t llama_context::state_copy_backend(ggml_backend_t backend) {
++    ggml_backend_dev_t dev = backend ? ggml_backend_get_device(backend) : nullptr;
++    if (dev == nullptr || ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_CPU) {
++        return nullptr;
++    }
++    for (auto & [d, b] : state_copy_backends) {
++        if (d == dev) {
++            return b.get();
++        }
++    }
++    ggml_backend_dev_props props;
++    ggml_backend_dev_get_props(dev, &props);
++    ggml_backend_t b = props.caps.async && props.caps.events ? ggml_backend_dev_init(dev, nullptr) : nullptr;
++    if (b != nullptr) {
++        state_copy_backends.emplace_back(dev, ggml_backend_ptr(b));
++        return b;
++    }
++    state_copy_backends.emplace_back(dev, ggml_backend_ptr(nullptr));   // asked once: the copies stay on the context's stream
++    return nullptr;
++}
++
++void llama_context::state_wait() {
++    if (state_pending.valid()) {
++        try {
++            state_pending.get();
++        } catch (const std::exception & err) {
++            LLAMA_LOG_ERROR("%s: asynchronous state copy failed: %s\n", __func__, err.what());
++        }
++    }
++}
++
+ ggml_backend_t llama_context::state_backend(const ggml_tensor * t) {
+     ggml_backend_buffer_t buf = t->view_src ? t->view_src->buffer : t->buffer;
+     if (buf == nullptr) {
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
 index 01cb5a4b2..9323df2a3 100644
 --- a/tools/server/server-context.cpp

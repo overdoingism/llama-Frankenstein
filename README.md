@@ -1,6 +1,6 @@
 # Llama-Frankenstein
 
-<sub><b>Latest: 2026113013</b></sub>
+**Latest: 2026120123**
 
 Patches for [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) on AMD RDNA4 (gfx1201, Radeon AI PRO
 R9700).  They sew techniques from published papers onto llama.cpp and rdna-boosts, a body sewn together from the parts of
@@ -12,9 +12,9 @@ trees and where to get each: [BUILD.md](BUILD.md).
 
 | | version |
 |---|---|
-| Llama-Frankenstein (these patches) | `2026113013` |
+| Llama-Frankenstein (these patches) | `2026120123` |
 | llama.cpp | master `919794500` (build `b12597`) |
-| llama-cpp-rdna-boosts | `v18-919794500-r382` |
+| llama-cpp-rdna-boosts | `v18-919794500-r383` |
 | ROCm | 10.0.0 (AMD's TheRock packages; the libraries loaded at run time come from it too) |
 | HIP compiler | the clang ROCm 10.0.0 ships: AMD clang 23.0.0git (ROCm llvm-project `8f497e0992fb`) |
 
@@ -35,12 +35,12 @@ order: J1, J2 part a, J3, J4, J5, J6, J7, J2 part b, FW1.
 
 | group | part of the engine | what changes | type |
 |---|---|---|---|
-| J1 | attention | the full-attention layers' KV cache and every kernel that reads it: fp8 prefill attention, a `q8_0r` cache with a batch-invariant decode / verify kernel (for the layers it takes), 9-16 row verification through the decode kernel | speed/lossy, speed |
+| J1 | attention | the full-attention layers' KV cache and every kernel that reads it: fp8 prefill attention, a `q8_0r` cache with a batch-invariant decode / verify kernel (for the layers it takes; a draft's verification of up to 31 rows included), 9-16 row verification through the decode kernel | speed/lossy, speed |
 | J2 | prefill | part a: large-batch matmuls in fp8 through hipBLASLt (K-quant, MXFP4 and NVFP4 weights), fused Gated DeltaNet prefill on an own chunked kernel, the logits a prompt ends with from a decode-sized batch; part b (applied last): an own WMMA f16 GEMM and an f16 batch for a long prompt's last tokens (both opt-in; both on with `FRANK_KQ_BLAS=fp8b`), the f16 conversion's batch amax from the kernels that write its input, fp8 scales as powers of two, the output projections in f16 (opt-in) | speed/lossy, memory, speed, fix |
 | J3 | decode / verify | 1-16 token matmuls; Gated DeltaNet draft verification with two state planes instead of one per draft token; fused decode ops; the draft model's output layer scored from an int2 copy, its best candidates recomputed exactly | speed/diff, memory, speed |
 | J4 | sampling | an end of turn sampled inside the reasoning becomes the reasoning's end tag | guard |
 | J5 | speculative decoding | the draft width from the acceptance, drafts of one length for slots verifying together, n-gram drafts from the prompt, an opt-in lenience for sampled drafts | speed, speed/trade-off, sampling |
-| J6 | step issue | the speculative loop on the GPU: sampling, draft acceptance and the next step's input on the device, two sequences in one step, each step checked by the host | speed, guard |
+| J6 | step issue | the speculative loop on the GPU: sampling, draft acceptance and the next step's input on the device, two sequences in one step, each step checked by the host; the cells it writes keep their M-RoPE positions, so the next prompt keeps the derived mask | speed, guard |
 | J7 | state between requests | prompt cache and context checkpoints in pinned memory, saved in the background, cut on the batch grid | speed |
 | FW1 | prefill (K1's and M4's GEMMs) | K1's and M4's fp8 GEMMs on frankenstein-wmma's kernels, their operands written in the WMMA fragment layout (no LDS in the main loop); a SwiGLU's gate and up matmuls and the GLU as one GEMM.  Bit-identical to hipBLASLt; on by default with one gfx1201 when built with `GGML_HIP_FRANK_WMMA_DIR` | speed |
 
@@ -59,14 +59,15 @@ Qwen3.8-27B on a Radeon AI PRO R9700, Linux: this repo's defaults and the comman
 
 A public-domain novel (PG-19 #4047, *The Leavenworth Case*) and a request for a review, 8,163 and 32,709 tokens; prefill
 without the prompt cache, decode 512 greedy tokens with the DFlash2 draft; median of 3 rounds after a warm-up (the rounds
-gave the same tokens; spread under 0.4 %).  Measured 2026-11-30 on `v18-919794500-r382`.
+gave the same tokens; spread under 0.4 %).  Measured 2026-11-30 on `v18-919794500-r382` (version `2026113013`); not measured
+again since.
 
 ## History
 
 | date | update |
 |---|---|
 | 2026&#8209;11&#8209;30 | [A fresh start](HISTORY.md#2026-11-30-a-fresh-start), version `2026113013`: J1-J7 and FW1 on `v18-919794500-r382` |
-| 2026&#8209;11&#8209;30 | Latest minor update: [Performance measured on r382](HISTORY.md#2026-11-30-performance-measured-on-r382), and a version number |
+| 2026&#8209;12&#8209;01 | Latest minor update: [rdna-boosts r383, J1 v6 and J6 v12](HISTORY.md#2026-12-01-rdna-boosts-r383-j1-v6-and-j6-v12), version `2026120123` |
 
 The version is the date and hour (24-hour, UTC+8) of the commit that last changed the patches or the build guide, with
 `.2` and so on for another such release in the same hour; an update of the other documents keeps it.  Every update in
@@ -83,7 +84,7 @@ here.
 | what | pinned at |
 |---|---|
 | llama.cpp | commit `919794500475862f6768c353255469dc661cb734` (master, build `b12597`) |
-| llama-cpp-rdna-boosts | release `v18-919794500-r382`, commit `07745adc4dd31de987cfb4481255a98c3f4f8ff6`, applied with its own `scripts/apply-all.sh`; the same commit is the tag `pin/v18-919794500-r382` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), kept in case the original goes away |
+| llama-cpp-rdna-boosts | release `v18-919794500-r383`, commit `ca4796c0e78ec07e45c76f1d9dcb834c1f5231b6`, applied with its own `scripts/apply-all.sh`; the same commit is the tag `pin/v18-919794500-r383` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), kept in case the original goes away |
 | this repository | the nine patch files in [`patches/`](patches), all of them, in the order J1, J2 part a, J3 to J7, J2 part b, FW1 |
 | frankenstein-wmma | commit `9ba570e4fdabb73a816caf2e34d7c7930623e115`: the code objects `frank_v2.co` and `frank_v2_glu.co`, embedded with `GGML_HIP_FRANK_WMMA_DIR` |
 | ROCm | 10.0.0 with hipBLASLt, the HIP code compiled for gfx1201 |
@@ -114,7 +115,7 @@ HSA_USERPTR_FOR_PAGED_MEM=0 ./llama-server -m Qwen3.8-27B-UD-Q5_K_M.gguf -ngl 99
 | parameter | why |
 |---|---|
 | `-ub 2048 -b 2048` | J2's prefill matmuls are fastest on 2048-token batches (and take small weights only from 1024 tokens).  The compute buffer grows by about 1.1 MiB per ubatch token: lower it (e.g. 1536) if a long context does not fit. |
-| `-fa on -ctk q8_0r -ctv q8_0r` | J1's `q8_0r` cache (the same memory as `q8_0`) and its decode / verify kernel.  The fp8 prefill attention runs on `q8_0r` and `q8_0`, the 9-16 row halves only on `q8_0`.  A layer the `q8_0r` kernel does not take (a head size other than 256, as the DFlash2 draft model's; more than 6 query heads per KV head; attention sinks) keeps `q8_0` and logs it. |
+| `-fa on -ctk q8_0r -ctv q8_0r` | J1's `q8_0r` cache (the same memory as `q8_0`) and its decode / verify kernel.  The fp8 prefill attention runs on `q8_0r` and `q8_0`, the 9-16 row halves only on `q8_0`; on `q8_0r` a draft's verification of up to 31 rows runs on the `q8_0r` kernel (`FRANK_FA_Q8R_PACKED`).  A layer the `q8_0r` kernel does not take (a head size other than 256, as the DFlash2 draft model's; more than 6 query heads per KV head; attention sinks) keeps `q8_0` and logs it. |
 | `-md ... -ngld 99 --spec-draft-n-max 5`, `--spec-type draft-dflash` | The DFlash2 draft model, for Qwen3.8-27B only ([z-lab/Qwen3.8-27B-DFlash2-GGUF](https://huggingface.co/z-lab/Qwen3.8-27B-DFlash2-GGUF), Q4_K_M).  The adaptive width, the int2 draft head and the GPU-resident loop act only with it; mmvk's default and the Gated DeltaNet verification act with any drafts.  With any other model leave out the last three lines. |
 | `--spec-draft-sampling probabilistic` | llama.cpp's own: sampled drafts, verified exactly by rejection sampling (it matters at temperature > 0).  J5's lenience (lossy, off by default) builds on it. |
 | `--spec-type ngram-mod,draft-dflash --spec-ngram-mod-n-max 15 --spec-ngram-mod-n-match 30` | Not in the command above.  J5's n-gram drafts from the prompt act only with an n-gram type, put before DFlash2; with them the n-min defaults to 1. |

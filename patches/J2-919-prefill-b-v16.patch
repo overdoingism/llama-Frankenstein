@@ -126,10 +126,10 @@ index 000000000..f7a4e061b
 +    ggml_cuda_fp8_pow2_bits_kernel<<<(n + 255) / 256, 256, 0, stream>>>(bits, n);
 +}
 diff --git a/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu b/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
-index aadc58896..4b64de077 100644
+index 7f3154b0f..576a93f62 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
-@@ -2448,11 +2448,6 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+@@ -2449,11 +2449,6 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
      if (cuda_ctx->gdn_norm_pending != nullptr && i < cuda_ctx->gdn_norm_gate_at) {
          return 0;
      }
@@ -142,10 +142,10 @@ index aadc58896..4b64de077 100644
      if (cgraph->nodes[i]->op == GGML_OP_MUL_MAT && ggml_can_fuse(cgraph, i, { GGML_OP_MUL_MAT, GGML_OP_ADD }) &&
              ggml_cuda_lf_kq8_mul_mat_add(*cuda_ctx, cgraph->nodes[i], cgraph->nodes[i + 1])) {
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 521adb628..2f2845952 100644
+index 06983a11e..dd4fcfdc4 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -7644,7 +7644,7 @@ bool ggml_cuda_should_fuse_mul_mat(const ggml_tensor * ffn_up,
+@@ -7645,7 +7645,7 @@ bool ggml_cuda_should_fuse_mul_mat(const ggml_tensor * ffn_up,
      }
  
      // K1: the hipBLASLt prefill GEMM (FRANK_KQ_BLAS) takes these matmuls unfused
@@ -154,7 +154,7 @@ index 521adb628..2f2845952 100644
          return false;
      }
  
-@@ -13454,6 +13454,14 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
+@@ -13455,6 +13455,14 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
      if (strcmp(name, "ggml_backend_lf_kq_blas_fp8_shapes") == 0) {
          return (void *)ggml_cuda_lf_kq_blas_fp8_shapes;
      }
@@ -2633,10 +2633,10 @@ index 49c794b67..ac64f749f 100644
          if (unsigned int * cbits = ggml_cuda_lf_kq8_amax_take(ctx, mul_tensor, &kc)) {
              GGML_ASSERT(kc == ne00);
 diff --git a/ggml/src/ggml-cuda/unary.cu b/ggml/src/ggml-cuda/unary.cu
-index d552cc8c1..d26b31a6e 100644
+index 62c872a50..0928c6cbe 100644
 --- a/ggml/src/ggml-cuda/unary.cu
 +++ b/ggml/src/ggml-cuda/unary.cu
-@@ -463,19 +463,8 @@ static __global__ void unary_gated_op_kernel(const T * x, const T * g, T * dst,
+@@ -437,19 +437,8 @@ static __global__ void unary_gated_op_kernel(const T * x, const T * g, T * dst,
  // R whole rows of n) over 64 of its rows, also folding the channel's absolute maximum into that matmul's channel amax buffer
  // (ggml_cuda_lf_kq8_amax_take), which then skips that pass.  Every product and its address are those of the plain kernel.
  // dst may be x (a GLU in place, GGML_GLU_INPLACE): each thread reads an element before it writes it, so no restrict.
@@ -2658,7 +2658,7 @@ index d552cc8c1..d26b31a6e 100644
          const int64_t n, const int64_t kc, const int64_t nrows, const int64_t o0, const int64_t o1, unsigned int * __restrict__ cbits) {
      const int64_t c = int64_t(blockDim.x)*blockIdx.x + threadIdx.x;
      if (c >= kc) {
-@@ -484,109 +473,22 @@ static __global__ void unary_gated_chan_amax_kernel(const TI * x, const TI * g,
+@@ -458,109 +447,22 @@ static __global__ void unary_gated_chan_amax_kernel(const TI * x, const TI * g,
      const int64_t hp = c / n, cp = c - hp*n, R = kc / n;   // the matmul's channel c = producer row t*R + hp, column cp
      // 64 rows per block: one atomic per channel and 64 rows, as lf_kq8_chan_amax (16 rows, unrolled, was slower in place)
      const int64_t r0 = int64_t(blockIdx.y)*64, r1 = r0 + 64 < nrows ? r0 + 64 : nrows;
@@ -2774,7 +2774,7 @@ index d552cc8c1..d26b31a6e 100644
  }
  
  // Same as unary_gated_op_kernel but writes the Q8_1 quantized product into the
-@@ -850,27 +752,6 @@ void ggml_cuda_op_unary_gated(ggml_backend_cuda_context & ctx, ggml_tensor * dst
+@@ -824,27 +726,6 @@ void ggml_cuda_op_unary_gated(ggml_backend_cuda_context & ctx, ggml_tensor * dst
          const ggml_tensor * mm = ctx.glu_q8_1_node == dst ? ctx.glu_q8_1_mm : nullptr;
          ctx.glu_q8_1_node = nullptr;
          ctx.glu_q8_1_mm   = nullptr;
@@ -2802,7 +2802,7 @@ index d552cc8c1..d26b31a6e 100644
          if (mm != nullptr) {
              const ggml_tensor * a = mm->src[1];
              const ggml_tensor * a_key = a;
-@@ -901,16 +782,7 @@ void ggml_cuda_op_unary_gated(ggml_backend_cuda_context & ctx, ggml_tensor * dst
+@@ -875,16 +756,7 @@ void ggml_cuda_op_unary_gated(ggml_backend_cuda_context & ctx, ggml_tensor * dst
              }
          }
  
@@ -2820,7 +2820,7 @@ index d552cc8c1..d26b31a6e 100644
          int64_t kc = 0;
          if (unsigned int * cbits = ggml_cuda_lf_kq8_amax_take(ctx, dst, &kc)) {
              unary_gated_chan_amax_cuda<op>(src0_p, src1_p, (float *)dst_d, nc, kc, ggml_nelements(dst) / kc, src0_o / sizeof(float), src1_o / sizeof(float), cbits, stream);
-@@ -1274,18 +1146,9 @@ static void ggml_cuda_op_unary_mul_impl(ggml_backend_cuda_context & ctx, ggml_te
+@@ -1248,18 +1120,9 @@ static void ggml_cuda_op_unary_mul_impl(ggml_backend_cuda_context & ctx, ggml_te
                               (nv_bfloat16 *) mul_node->data, k, nc,
                               unary_stride / sizeof(nv_bfloat16), other_stride / sizeof(nv_bfloat16), stream, dst16, store_f32);
      } else {

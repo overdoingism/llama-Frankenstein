@@ -781,10 +781,10 @@ index fd2af1476..c5a29fac3 100644
      // WIP r42 (TODO #42): release the context's grow-only compute buffers so the next graph re-reserves
      // them from that graph.  Used to make the MTP draft context reserve lazily (after the target's
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index 59d913e5f..d77e04469 100644
+index 4927b2c8d..5d53032ef 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -7402,6 +7402,10 @@ uint32_t llama_n_ctx_seq(const llama_context * ctx) {
+@@ -7017,6 +7017,10 @@ uint32_t llama_n_ctx_seq(const llama_context * ctx) {
      return ctx->n_ctx_seq();
  }
  

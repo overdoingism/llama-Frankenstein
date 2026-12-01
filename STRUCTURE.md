@@ -7,10 +7,10 @@ Written with Claude (AI).
 
 The seven groups follow the order of inference.  Each is one patch, `J<n>-919-<part>-v<version>.patch`, except J2, which
 is two: `J2-919-prefill-a-v16.patch` and `J2-919-prefill-b-v16.patch` (J2 v16 is both).  They are applied in number order on
-rdna-boosts `v18-919794500-r382`, with J2's part b after J7: it needs J4-J7's server and state code.  FW1
+rdna-boosts `v18-919794500-r383`, with J2's part b after J7: it needs J4-J7's server and state code.  FW1
 (`FW1-919-wmma-v2.patch`) puts K1's and M4's GEMMs on kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma)
-and goes last.  The files in order: J1 attention v5, J2 prefill-a v16, J3 decode v6, J4 sampling v1, J5 speculative v3.1,
-J6 step v11, J7 state v3.2, J2 prefill-b v16, FW1 wmma v2.  A group alone is not guaranteed to build; every part has a
+and goes last.  The files in order: J1 attention v6, J2 prefill-a v16, J3 decode v6, J4 sampling v1, J5 speculative v3.1,
+J6 step v12, J7 state v3.2, J2 prefill-b v16, FW1 wmma v2.  A group alone is not guaranteed to build; every part has a
 switch.  A version with a decimal (`v4.1`) is
 a group adapted to a new base or a small follow-up to the version before; its next change drops the decimal.
 
@@ -116,6 +116,7 @@ The KV cache of the full-attention layers and every kernel that reads it, for pr
 |---|---|---|---|
 | F8 | prefill flash attention in fp8 on RDNA4, from a `q8_0` or `q8_0r` cache: batches of 32 tokens or more over 512 KV cells or more; no growing f16 staging copy.  The row sum is counted from the rounded fp8 probabilities (numerator and denominator from the same numbers); barriers order LDS only; WMMAs of two accumulators issued in turn where measured faster | `FRANK_FA_FP8` (on) | speed/lossy |
 | `q8_0r` cache | a KV type whose rows hold 256 8-bit codes followed by their 8 scales, written in the same kernel as the KV store, and its own decode / verify kernel: one pass over the KV for the whole GQA group, the split points fixed (they do not move with the KV length or the number of queries), so decode and verification of the same token give the same numbers; every wave loads KV | `-ctk q8_0r -ctv q8_0r`; `FRANK_FA_Q8R` (on) | speed/diff |
+| `q8_0r` verification up to 31 rows | on a `q8_0r` cache, a draft's verification batch of 9-31 tokens keeps the ordinary (packed) KQ mask, so the `q8_0r` kernel takes it.  rdna-boosts gives a batch of 9 tokens or more at the start of the cache a mask derived on the device, which the `q8_0r` kernel does not read; such a batch ran on f16 copies of K and V, converted at every call (about 0.37 ms per 1K cells).  It matters without J6's loop (several GPUs, or the loop off): a 103K-token copy task with n-gram drafts decodes 26 % faster; with the loop the output is the same.  `2` also keeps a prompt's 9-31 token tail packed | `FRANK_FA_Q8R_PACKED` (1) | speed/diff |
 | 9-16 row verification | with a `q8_0` cache, a verify batch of 9-16 query rows (two slots verifying at once, a long n-gram draft) runs as two halves through the RDNA4 decode band instead of the generic kernel, from 8192 KV cells.  Each row gets the result a batch of 8 rows or fewer gives | `FRANK_FA_BAND_SPLIT` (on), `_MIN_KV` (8192) | speed/diff |
 | shared KQ block table | the attention layers of one graph evaluation share the mask's block table: rdna-boosts' (r327), opt-in there, on by default here | `GGML_CUDA_FA_KQ_BLOCKS_REUSE` (on) | speed |
 | `q8_0r` by layer | with `-ctk q8_0r -ctv q8_0r`, only the layers the `q8_0r` kernel takes (head 256, at most 6 query heads per KV head, no attention sinks) get the `q8_0r` cache; the others keep `q8_0` and run on its kernels instead of on f16 copies of K and V, and the log names them.  Qwen3.8-27B is unchanged; Qwen3.6-35B-A3B (8 query heads per KV head): decode +2.6-2.8 %, the same text | — | speed |
@@ -258,6 +259,7 @@ How a step goes to the GPU.
 | part | what | switch | type |
 |---|---|---|---|
 | GPU-resident loop | with drafts, a step's sampling, draft acceptance (with J4's guard, J5's lenience and J3's verification), the next input and the KQ mask are made on the device; server requests and two sequences in one step run in it.  The host checks every step it reads back (the position moved, the last token, the recurrent state's cell; for a greedy sequence also that the emitted tokens are the target's, with end-of-generation tokens masked as the loop masks them for a request with `ignore_eos`); on a mismatch the loop stops and the host path takes over | `FRANK_STEP_LOOP` (on with one GPU, a ROCm one, on Linux and Windows; off with several GPUs), `FRANK_STEP_LOOP_SEQ2` (on), `FRANK_DEVICE_INPUT_MAPPED` (on), `FRANK_STEP_CHECK` (on); rdna-boosts' `LLAMA_DEVICE_INPUT` follows the loop when unset | speed, guard |
+| cells the loop writes | the KV cells of the tokens the loop accepts get their M-RoPE positions (both 2-D coordinates equal to the position, as the host path writes a text token).  rdna-boosts derives a prompt's KQ mask on the device only when every cell's 2-D position is its position; before this, a later prompt on a sequence the loop had written fell back to an ordinary mask built at run time (slower, and allocated outside the derived mask's reserve).  Qwen3.8-27B: a 6,001-token second-turn prompt 5.53 → 3.52 s, and no 0.25 GiB VRAM growth.  That prompt's values move in the last digits (the derived and the ordinary mask are not bit-identical), as a first turn's prompt already ran | — | speed/diff |
 
 The loop gives greedy output identical to the host path; at temperature > 0 the draft model's placement can change a token,
 as on the host path.  A tied token embedding (a model without an output weight) is not mapped: it stays in VRAM as the

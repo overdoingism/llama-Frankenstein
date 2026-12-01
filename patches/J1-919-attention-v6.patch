@@ -183,10 +183,10 @@ index f04be52f5..30d5c6f0e 100644
  void ggml_vec_dot_mxfp4_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
  void ggml_vec_dot_nvfp4_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
 diff --git a/ggml/src/ggml-cuda/common.cuh b/ggml/src/ggml-cuda/common.cuh
-index a35ecf326..c2caf271a 100644
+index 224516eb7..4fbce4f09 100644
 --- a/ggml/src/ggml-cuda/common.cuh
 +++ b/ggml/src/ggml-cuda/common.cuh
-@@ -1716,9 +1716,32 @@ void   ggml_cuda_h2d_stage_cap_set(size_t bytes);
+@@ -1694,9 +1694,32 @@ void   ggml_cuda_h2d_stage_cap_set(size_t bytes);
  // The per-operand cap GGML_CUDA_FA_STAGE_MAX_MB resolves to (0 = unbounded): a staging request
  // larger than this is not staged at all.  Shared by launch_fattn and the --fit accounting of the
  // staging arena (ggml_backend_cuda_fattn_stage_bound).
@@ -383,7 +383,7 @@ index 6e1fda112..7b6bebf19 100644
          ggml_cpy_f32_q4_0_cuda
                  (src0_ddc, src1_ddc, ne, ne00, ne01, ne02, nb00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb13, main_stream);
 diff --git a/ggml/src/ggml-cuda/dequantize.cuh b/ggml/src/ggml-cuda/dequantize.cuh
-index bb245e930..bfc5af3a9 100644
+index 311c44efe..cc7807448 100644
 --- a/ggml/src/ggml-cuda/dequantize.cuh
 +++ b/ggml/src/ggml-cuda/dequantize.cuh
 @@ -132,6 +132,18 @@ static __device__ __forceinline__ void dequantize_q8_0(const void * vx, const in
@@ -1040,19 +1040,19 @@ index 000000000..541c525a4
 +bool ggml_cuda_flash_attn_ext_q8r_applies(int cc, const ggml_tensor * dst);
 +void ggml_cuda_flash_attn_ext_q8r(ggml_backend_cuda_context & ctx, ggml_tensor * dst);
 diff --git a/ggml/src/ggml-cuda/fattn.cu b/ggml/src/ggml-cuda/fattn.cu
-index 1043110d8..29869b34a 100644
+index d1456bca4..a9fcbece3 100644
 --- a/ggml/src/ggml-cuda/fattn.cu
 +++ b/ggml/src/ggml-cuda/fattn.cu
-@@ -4,6 +4,8 @@
- #include "fattn-tile.cuh"
+@@ -5,6 +5,8 @@
  #include "fattn-vec.cuh"
  #include "fattn.cuh"
+ #include "ggml-cuda-moe-cache-hooks.cuh"
 +#include "fattn-q8r.cuh"
 +#include "lf-fa-fp8.cuh"
  
  #include <cstring>
  
-@@ -675,7 +677,41 @@ static bool ggml_cuda_fattn_kv_type_supported(const ggml_type type) {
+@@ -698,7 +700,41 @@ static bool ggml_cuda_fattn_kv_type_supported(const ggml_type type) {
      }
  }
  
@@ -1094,7 +1094,7 @@ index 1043110d8..29869b34a 100644
  #ifndef FLASH_ATTN_AVAILABLE
      GGML_UNUSED(device); GGML_UNUSED(dst);
      return BEST_FATTN_KERNEL_NONE;
-@@ -958,7 +994,9 @@ size_t ggml_cuda_flash_attn_ext_get_alloc_size(int device, const ggml_tensor * d
+@@ -981,7 +1017,9 @@ size_t ggml_cuda_flash_attn_ext_get_alloc_size(int device, const ggml_tensor * d
      GGML_ASSERT(K != nullptr);
      GGML_ASSERT(V != nullptr);
  
@@ -1105,7 +1105,7 @@ index 1043110d8..29869b34a 100644
  
      bool need_f16_K = false;
      bool need_f16_V = false;
-@@ -1007,9 +1045,148 @@ size_t ggml_cuda_flash_attn_ext_get_alloc_size(int device, const ggml_tensor * d
+@@ -1030,9 +1068,148 @@ size_t ggml_cuda_flash_attn_ext_get_alloc_size(int device, const ggml_tensor * d
  }
  
  thread_local ggml_cuda_fa_had_req ggml_cuda_fa_had;
@@ -1254,7 +1254,7 @@ index 1043110d8..29869b34a 100644
      switch (ggml_cuda_get_best_fattn_kernel(ggml_cuda_get_device(), dst)) {
          case BEST_FATTN_KERNEL_NONE:
              GGML_ABORT("fatal error");
-@@ -1057,10 +1234,17 @@ bool ggml_cuda_flash_attn_ext_supported(int device, const ggml_tensor * dst) {
+@@ -1080,10 +1257,17 @@ bool ggml_cuda_flash_attn_ext_supported(int device, const ggml_tensor * dst) {
  // with a 25.7k-token parked slot) and expected to matter only where a launch is expensive (Windows/WDDM).  It is in
  // the default set because it is exact and cheap (64 KiB, outside the pool, so --fit does not see it), not because it
  // buys anything here; `patches/README.md` block 10 and WORKLOG 261120.004 carry that record.
@@ -1289,10 +1289,10 @@ index 0bf2444ce..525d9a7ee 100644
              get_rows_cuda_kq<64, dst_t, dequantize_q2_K<dst_t>>(src0_d, src1_d, dst_d,
                  ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
 diff --git a/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu b/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
-index 558d46a24..c91fd7d93 100644
+index ae4cde0e0..58198dd3b 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
-@@ -1063,7 +1063,7 @@ static int ggml_cuda_rope_fwht_count(const ggml_cgraph * cgraph, const int i, co
+@@ -1064,7 +1064,7 @@ static int ggml_cuda_rope_fwht_count(const ggml_cgraph * cgraph, const int i, co
          const ggml_tensor * idx = sr->src[1];
          return view->op == GGML_OP_VIEW && view->type == GGML_TYPE_F32 && ggml_is_contiguous(view) &&
                 view->ne[0] == row_len && view->ne[1] == n_tok && view->ne[2] == 1 && view->ne[3] == 1 &&
@@ -1301,7 +1301,7 @@ index 558d46a24..c91fd7d93 100644
                 sr->ne[0] == row_len && sr->ne[2] == 1 && sr->ne[3] == 1 &&
                 idx->type == GGML_TYPE_I64 && ggml_is_contiguous(idx) && idx->ne[0] == n_tok && ggml_nelements(idx) == n_tok;
      };
-@@ -1241,7 +1241,7 @@ static int ggml_cuda_rms_norm_mul_rope_fwht_set_rows_count(const ggml_cgraph * c
+@@ -1242,7 +1242,7 @@ static int ggml_cuda_rms_norm_mul_rope_fwht_set_rows_count(const ggml_cgraph * c
          const ggml_tensor * idx = sr->src[1];
          return view->op == GGML_OP_VIEW && view->type == GGML_TYPE_F32 && ggml_is_contiguous(view) &&
                 view->ne[0] == row_len && view->ne[1] == n_tok && view->ne[2] == 1 && view->ne[3] == 1 &&
@@ -1311,10 +1311,10 @@ index 558d46a24..c91fd7d93 100644
                 idx->type == GGML_TYPE_I64 && ggml_is_contiguous(idx) && idx->ne[0] == n_tok && ggml_nelements(idx) == n_tok;
      };
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index e2b133686..1bc6f1a0d 100644
+index 81fe51514..3a503cac4 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -11621,6 +11621,7 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
+@@ -11622,6 +11622,7 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
                      case GGML_TYPE_Q5_1:
                      case GGML_TYPE_Q8_0:
                      case GGML_TYPE_F8_E4M3:
@@ -1322,7 +1322,7 @@ index e2b133686..1bc6f1a0d 100644
                      case GGML_TYPE_Q2_K:
                      case GGML_TYPE_Q3_K:
                      case GGML_TYPE_Q4_K:
-@@ -11655,7 +11656,8 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
+@@ -11656,7 +11657,8 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
                             (
                                 (op->type == GGML_TYPE_F32 || op->type == GGML_TYPE_F16 || op->type == GGML_TYPE_BF16 || op->type == GGML_TYPE_F8_E4M3 ||
                                 op->type == GGML_TYPE_Q4_0 || op->type == GGML_TYPE_Q4_1 || op->type == GGML_TYPE_Q5_0 ||
@@ -1332,7 +1332,7 @@ index e2b133686..1bc6f1a0d 100644
                                 (op->src[0]->type == GGML_TYPE_F32 || op->src[0]->type == GGML_TYPE_BF16)
                             ) || (
                                 op->type == GGML_TYPE_F16 && op->src[0]->type == GGML_TYPE_F16
-@@ -11695,6 +11697,9 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
+@@ -11696,6 +11698,9 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
                  if (src0_type == GGML_TYPE_Q8_0 && src1_type == GGML_TYPE_F32) {
                      return true;
                  }
@@ -2686,10 +2686,10 @@ index afbd42b23..fcb27ef97 100644
          case GGML_TYPE_NVFP4:   result = quantize_nvfp4  (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
          case GGML_TYPE_F8_E4M3: result = quantize_f8_e4m3(src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index 2c8441d4b..64e414774 100644
+index 16966ce2a..8bf510b54 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -7323,7 +7323,8 @@ llama_context * llama_init_from_model(
+@@ -6938,7 +6938,8 @@ llama_context * llama_init_from_model(
      }
  
      if (params.flash_attn_type != LLAMA_FLASH_ATTN_TYPE_DISABLED && ggml_is_quantized(params.type_k)) {
@@ -2699,7 +2699,7 @@ index 2c8441d4b..64e414774 100644
          for (uint32_t il = 0; il < model->hparams.n_layer(); ++il) {
              if (model->hparams.n_embd_head_k(il) % blck_size != 0) {
                  LLAMA_LOG_ERROR("%s: K cache type %s with block size %u does not divide n_embd_head_k=%u\n",
-@@ -7334,7 +7335,8 @@ llama_context * llama_init_from_model(
+@@ -6949,7 +6950,8 @@ llama_context * llama_init_from_model(
      }
  
      if (params.flash_attn_type != LLAMA_FLASH_ATTN_TYPE_DISABLED && ggml_is_quantized(params.type_v)) {
@@ -2710,10 +2710,10 @@ index 2c8441d4b..64e414774 100644
              if (model->hparams.n_embd_head_v(il) % blck_size != 0) {
                  LLAMA_LOG_ERROR("%s: V cache type %s with block size %u does not divide n_embd_head_v=%u\n",
 diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
-index 24b9f20c6..9badaddf5 100644
+index ab7d30399..a43f7036c 100644
 --- a/src/llama-kv-cache.cpp
 +++ b/src/llama-kv-cache.cpp
-@@ -1072,8 +1072,34 @@ llama_kv_cache::llama_kv_cache(
+@@ -269,8 +269,34 @@ llama_kv_cache::llama_kv_cache(
          const bool has_k = true;
          const bool has_v = !is_mla && v_enabled;
  
@@ -2750,17 +2750,87 @@ index 24b9f20c6..9badaddf5 100644
  
          has_k && ggml_format_name(k, "cache_%sk_l%d", name_tag, il);
          has_v && ggml_format_name(v, "cache_%sv_l%d", name_tag, il);
-@@ -1097,8 +1123,8 @@ llama_kv_cache::llama_kv_cache(
-         kv_pool_layer pl;
-         if (kv_pool_page != 0 && has_v) {
-             const int64_t pool_cells = (int64_t) kv_pool_page*kv_pool_n_pages;
--            pl.pool_k = ggml_new_tensor_2d(ctx, type_k, n_embd_k_gqa, pool_cells);
--            pl.pool_v = ggml_new_tensor_2d(ctx, type_v, n_embd_v_gqa, pool_cells);
-+            pl.pool_k = ggml_new_tensor_2d(ctx, type_k_l, n_embd_k_gqa, pool_cells);
-+            pl.pool_v = ggml_new_tensor_2d(ctx, type_v_l, n_embd_v_gqa, pool_cells);
-             pl.tbl    = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, kv_pool_n_blocks);
-             pl.inv    = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, kv_pool_n_pages);
-             pl.use    = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, kv_pool_n_pages);
+@@ -291,7 +317,7 @@ llama_kv_cache::llama_kv_cache(
+         layers.push_back({ il, k, v, model.layers[il].k_cache_s, model.layers[il].v_cache_s, k_stream, v_stream, });
+ 
+         // patch-restructure T5: the compact pool + page table for this layer live in llama-kv-region.cpp
+-        kv_pool_layer_tables(ctx, il, type_k, type_v, n_embd_k_gqa, n_embd_v_gqa, dev_layer, has_v,
++        kv_pool_layer_tables(ctx, il, type_k_l, type_v_l, n_embd_k_gqa, n_embd_v_gqa, dev_layer, has_v,
+                              name_tag);
+     }
+ 
+diff --git a/src/llama-kv-mask.cpp b/src/llama-kv-mask.cpp
+index 4ed5c8493..8a7650367 100644
+--- a/src/llama-kv-mask.cpp
++++ b/src/llama-kv-mask.cpp
+@@ -88,6 +88,40 @@ bool llama_kv_cache::kq_mask_derivable_seqs(const llama_seq_id * seqs, uint32_t
+     return true;
+ }
+ 
++// the query tokens of one op that the q8_0r flash attention kernel takes (Q8R_MAX_OP_Q in fattn-q8r.cu)
++static constexpr uint32_t KQ_Q8R_PACKED_MAX_TOKENS = 31;
++
++// FRANK_FA_Q8R_PACKED: which 9..31-token batches on a q8_0r cache keep the packed mask
++//   0: none, the derived mask from 9 tokens on (as before)
++//   1: the batches whose every token is an output - the verify of a draft (default)
++//   2: every one, the prompt tails too
++// unset with FRANK_ALL=0: 0
++static int q8r_packed_mode() {
++    static const int mode = [] {
++        const char * e = getenv("FRANK_FA_Q8R_PACKED");
++        if (e != nullptr) {
++            return std::min(2, std::max(0, atoi(e)));
++        }
++        const char * a = getenv("FRANK_ALL");
++        return (a != nullptr && a[0] == '0' && a[1] == '\0') ? 0 : 1;
++    }();
++    return mode;
++}
++
++// every token of the ubatch is an output: a draft's verify (the server marks each of its tokens), not a
++// prompt chunk (only the prompt's last token is one)
++static bool ubatch_all_outputs(const llama_ubatch & ubatch) {
++    if (ubatch.output == nullptr) {
++        return false;
++    }
++    for (uint32_t i = 0; i < ubatch.n_tokens; ++i) {
++        if (!ubatch.output[i]) {
++            return false;
++        }
++    }
++    return true;
++}
++
+ bool llama_kv_cache::kq_mask_derivable(const llama_ubatch & ubatch) const {
+     // alibi writes a distance into the mask, that is a value, not a predicate
+     if (hparams.use_alibi) {
+@@ -109,6 +143,26 @@ bool llama_kv_cache::kq_mask_derivable(const llama_ubatch & ubatch) const {
+         return false;
+     }
+ 
++    // q8_0r K / V: its flash attention kernel (fattn-q8r.cu) takes up to 31 query tokens, but only with the
++    // packed mask - a derived mask makes it step aside, and the op then converts the whole K and V to f16 at
++    // every call (about 0.37 ms per 1K cells on gfx1201, so a 9..16-row verify at 110K cells costs ~37 ms
++    // more).  Keep the 9..16-row verifies of a long n-gram draft packed (FRANK_FA_Q8R_PACKED=1, the default);
++    // a 9..31-token prompt tail (the last user turn, split off for a checkpoint) keeps the derived mask and
++    // the f16 path it always had, so a prompt is processed exactly as before - =2 gives the tails the q8_0r
++    // kernel too.  A verify and a prompt tail of one size never share a graph (llm_graph_params::allow_reuse
++    // compares n_outputs), so the choice is made per batch.  This is for the runs where such a verify
++    // reaches the derived form (several devices, FRANK_STEP_LOOP=0).  The mask is the same size class as a
++    // multi-slot verify's (a few MiB, inside the reserve's slack, see
++    // llama_context::kq_mask_packed_reachable()), so the reserve does not change.  layers[0] is the first
++    // attention layer; a layer the q8_0r kernel cannot take was given q8_0 at creation, so it is not hit.
++    // FRANK_FA_Q8R_PACKED=0: the derived mask from 9 tokens on, as before.
++    if (ubatch.n_tokens <= KQ_Q8R_PACKED_MAX_TOKENS && q8r_packed_mode() != 0 && !layers.empty() &&
++            layers[0].k != nullptr && layers[0].v != nullptr &&
++            layers[0].k->type == GGML_TYPE_Q8_0R && layers[0].v->type == GGML_TYPE_Q8_0R &&
++            (q8r_packed_mode() == 2 || ubatch_all_outputs(ubatch))) {
++        return false;
++    }
++
+     // one sequence: every cell is either "own" or "foreign", which is what the INT32_MIN sentinel encodes.
+     // Several sequences (one KV stream, as checked above): each gets its own position range, see
+     // kq_mask_derivable_seqs - every token in one sequence, no cell shared between two of them
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
 index 93e5ce901..4ae781f9b 100644
 --- a/tests/test-backend-ops.cpp

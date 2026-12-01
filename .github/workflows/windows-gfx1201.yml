@@ -9,7 +9,7 @@ on:
     inputs:
       rdna_boosts:
         description: "llama-cpp-rdna-boosts release tag the patches are applied on"
-        default: "v18-919794500-r382"
+        default: "v18-919794500-r383"
   push:
     branches: [ci-windows]
 
@@ -19,7 +19,7 @@ permissions:
   attestations: write
 
 env:
-  RB_TAG: ${{ inputs.rdna_boosts || 'v18-919794500-r382' }}
+  RB_TAG: ${{ inputs.rdna_boosts || 'v18-919794500-r383' }}
   FW_COMMIT: 9ba570e4fdabb73a816caf2e34d7c7930623e115   # frankenstein-wmma: FW1's code objects
   FW_SHA256_V2: 2b886fff9281b41dd816efcd45a9cf7c9da1cc59cf1fe1cc49962093ee8e44a5
   FW_SHA256_V2_GLU: 97882e976f1886c144c84d6b7dc1170caabbdafe09d95451a03855c23dc29276
@@ -53,8 +53,8 @@ jobs:
           cd llama.cpp
           bash ../rdna-boosts/scripts/apply-all.sh .
           # J2 v16 is two files: part b goes after J7 (it needs J4-J7's server and state code); FW1 last
-          for f in J1-919-attention-v5 J2-919-prefill-a-v16 J3-919-decode-v6 J4-919-sampling-v1 \
-                   J5-919-speculative-v3.1 J6-919-step-v11 J7-919-state-v3.2 J2-919-prefill-b-v16 FW1-919-wmma-v2; do
+          for f in J1-919-attention-v6 J2-919-prefill-a-v16 J3-919-decode-v6 J4-919-sampling-v1 \
+                   J5-919-speculative-v3.1 J6-919-step-v12 J7-919-state-v3.2 J2-919-prefill-b-v16 FW1-919-wmma-v2; do
             echo "applying $f.patch"
             git apply "../overdoing/patches/$f.patch"
           done

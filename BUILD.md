@@ -17,7 +17,7 @@ applied by its own script, then this repository's nine patch files, built with t
 | what | version |
 |---|---|
 | llama.cpp | commit `919794500475862f6768c353255469dc661cb734` (master, the build tag `b12597`, 238 commits after `v1.0.0`; also in rdna-boosts' `release.json`, field `base`) |
-| llama-cpp-rdna-boosts | release tag `v18-919794500-r382` = commit `07745adc4dd31de987cfb4481255a98c3f4f8ff6`.  If the tag or the repository is gone: the tag `pin/v18-919794500-r382` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), the same commit |
+| llama-cpp-rdna-boosts | release tag `v18-919794500-r383` = commit `ca4796c0e78ec07e45c76f1d9dcb834c1f5231b6`.  If the tag or the repository is gone: the tag `pin/v18-919794500-r383` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), the same commit |
 | this repository | all nine files in `patches/`, in this order: `J1-*`, `J2-*-prefill-a-*`, `J3-*`, `J4-*`, `J5-*`, `J6-*`, `J7-*`, `J2-*-prefill-b-*`, `FW1-*` (J2 v16 is the two J2 files; part b needs J4-J7's server and state code, so it goes after J7; FW1 builds on J2's K1 and goes last) |
 | frankenstein-wmma | commit `9ba570e4fdabb73a816caf2e34d7c7930623e115` of [overdoingism/frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma): its code objects `frank_v2.co` and `frank_v2_glu.co`, assembled with the ROCm below ([checkpoints](#checkpoints) for their SHA-256) |
 | ROCm | 10.0.0 with hipBLASLt.  Linux: AMD's TheRock Python packages `rocm[libraries,devel,device-gfx1201]==10.0.0`, whose `_rocm_sdk_devel` folder is the ROCm root.  Windows: TheRock's `therock-dist-windows-gfx120X-all-10.0.0` (URL and SHA-256 in the [CI workflow](.github/workflows/windows-gfx1201.yml)).  HIP compiler: that release's clang (`AMD clang version 23.0.0git`, llvm-project `8f497e0992fb`) |
@@ -62,10 +62,10 @@ applied by its own script, then this repository's nine patch files, built with t
 | after | command | tree |
 |---|---|---|
 | the llama.cpp checkout | `git rev-parse HEAD^{tree}` | `916941663346eb86004bed77f74e90fcf9c43126` (`release.json` field `base_tree`) |
-| `apply-all.sh` | `git rev-parse HEAD^{tree}` | `c1d8dbbb438697b961dd768d3b80a448f12c8fa5` (`release.json` field `tree`); the branch tip is commit `a3ca9de0a73e1d4f3c2921c7d16e61895183d15e` (field `tip`) |
-| J1 to J7 (J2 part a only) | `git add -A`, then `git write-tree` | `7d2d4178e83e8828ec5b29642d86781044b3878f` |
-| the J files (J2 part b after J7) | `git add -A`, then `git write-tree` | `96f3dbbe0913b812fefdc85f3d826a2a090c3a7d` |
-| all nine files (FW1 last) | `git add -A`, then `git write-tree` | `2a6003c516890590266d88aa486f6019685c632e` |
+| `apply-all.sh` | `git rev-parse HEAD^{tree}` | `585cce84e79bb0f5fb68dfd9da4fc8d64f0f4f55` (`release.json` field `tree`); the branch tip is commit `f584ff670662743d6f2cfb614cd539325dd64b50` (field `tip`) |
+| J1 to J7 (J2 part a only) | `git add -A`, then `git write-tree` | `6debc2bbfb7e8d63780372a4ff87fa32151908c6` |
+| the J files (J2 part b after J7) | `git add -A`, then `git write-tree` | `87a63d7f253e92e1c3a9c5eba3b1d1e90e86d42d` |
+| all nine files (FW1 last) | `git add -A`, then `git write-tree` | `e86e84331839d66f207c8fe05eefe1cb77031839` |
 | frankenstein-wmma's code objects | `sha256sum` | `frank_v2.co` `2b886fff9281b41dd816efcd45a9cf7c9da1cc59cf1fe1cc49962093ee8e44a5`, `frank_v2_glu.co` `97882e976f1886c144c84d6b7dc1170caabbdafe09d95451a03855c23dc29276` |
 
 `git apply` leaves the new files untracked, so the three checks after it stage everything first (that changes no file).  A build
@@ -118,7 +118,7 @@ them.
 
 All systems:
 
-- Compare `git rev-parse v18-919794500-r382^{commit}` with the commit above.  This release's tag is annotated:
+- Compare `git rev-parse v18-919794500-r383^{commit}` with the commit above.  This release's tag is annotated:
   `git rev-parse <tag>` without `^{commit}` prints the tag object instead.  The `pin/` tag in the fork points at the commit
   itself.
 - `apply-all.sh` needs a clean llama.cpp tree and no existing `rdna-boosts` branch (it sets the committer identity
