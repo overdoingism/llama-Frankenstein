@@ -20,9 +20,9 @@ permissions:
 
 env:
   RB_TAG: ${{ inputs.rdna_boosts || 'v18-919794500-r383' }}
-  FW_COMMIT: 9ba570e4fdabb73a816caf2e34d7c7930623e115   # frankenstein-wmma: FW1's code objects
-  FW_SHA256_V2: 2b886fff9281b41dd816efcd45a9cf7c9da1cc59cf1fe1cc49962093ee8e44a5
-  FW_SHA256_V2_GLU: 97882e976f1886c144c84d6b7dc1170caabbdafe09d95451a03855c23dc29276
+  FW_COMMIT: 2ed6126ba4763585bc68de501d1aad678cabb343   # frankenstein-wmma: FW1's code objects
+  FW_SHA256_V2: af5de0cb175c106736e34eee2814d4647dfac098de0ec2a0bbbd0ba63e5b157d
+  FW_SHA256_V2_GLU: e87ee543816ce2d1b12a968ff7976f8589feb3fa9decac9d8329778e02b29a91
   ROCM_URL: https://stable.repo.amd.com/rocm/core/tarball/therock-dist-windows-gfx120X-all-10.0.0.tar.gz
   ROCM_SHA256: 75da73c483cbc0456d9008f2079b333f4f9d3b7744705378ff8007e502ca38c5
 
@@ -54,7 +54,7 @@ jobs:
           bash ../rdna-boosts/scripts/apply-all.sh .
           # J2 v16 is two files: part b goes after J7 (it needs J4-J7's server and state code); FW1 last
           for f in J1-919-attention-v6 J2-919-prefill-a-v16 J3-919-decode-v6 J4-919-sampling-v1 \
-                   J5-919-speculative-v3.1 J6-919-step-v12 J7-919-state-v3.2 J2-919-prefill-b-v16 FW1-919-wmma-v2; do
+                   J5-919-speculative-v3.1 J6-919-step-v12 J7-919-state-v3.2 J2-919-prefill-b-v16 FW1-919-wmma-v3; do
             echo "applying $f.patch"
             git apply "../overdoing/patches/$f.patch"
           done

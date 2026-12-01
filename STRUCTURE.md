@@ -8,9 +8,9 @@ Written with Claude (AI).
 The seven groups follow the order of inference.  Each is one patch, `J<n>-919-<part>-v<version>.patch`, except J2, which
 is two: `J2-919-prefill-a-v16.patch` and `J2-919-prefill-b-v16.patch` (J2 v16 is both).  They are applied in number order on
 rdna-boosts `v18-919794500-r383`, with J2's part b after J7: it needs J4-J7's server and state code.  FW1
-(`FW1-919-wmma-v2.patch`) puts K1's and M4's GEMMs on kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma)
+(`FW1-919-wmma-v3.patch`) puts K1's and M4's GEMMs on kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma)
 and goes last.  The files in order: J1 attention v6, J2 prefill-a v16, J3 decode v6, J4 sampling v1, J5 speculative v3.1,
-J6 step v12, J7 state v3.2, J2 prefill-b v16, FW1 wmma v2.  A group alone is not guaranteed to build; every part has a
+J6 step v12, J7 state v3.2, J2 prefill-b v16, FW1 wmma v3.  A group alone is not guaranteed to build; every part has a
 switch.  A version with a decimal (`v4.1`) is
 a group adapted to a new base or a small follow-up to the version before; its next change drops the decimal.
 
@@ -298,6 +298,10 @@ attention (r359, opt-in) stays off while the loop or its slab is switched on: th
 K1 fp8's and M4's GEMMs run on two kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma) (MIT; its
 README gives their origin), embedded at build time with `GGML_HIP_FRANK_WMMA_DIR` ([BUILD.md](BUILD.md#frankenstein-wmma-code-objects)).
 On by default with one gfx1201 and K1 `fp8`; without the build option nothing changes.
+
+v3 (2026-12-02) is v2's patch text with frankenstein-wmma `2ed6126`'s kernels: the earlier kernels (`9ba570e`, from 2026-11-29)
+dropped a wait that keeps a load from overwriting operands an unfinished WMMA still reads, and could give occasional wrong sums
+(timing-dependent; seen on 512-row weights, the K and V projections of Qwen3.6-35B-A3B).
 
 | part | what | switch | type |
 |---|---|---|---|

@@ -19,7 +19,7 @@ applied by its own script, then this repository's nine patch files, built with t
 | llama.cpp | commit `919794500475862f6768c353255469dc661cb734` (master, the build tag `b12597`, 238 commits after `v1.0.0`; also in rdna-boosts' `release.json`, field `base`) |
 | llama-cpp-rdna-boosts | release tag `v18-919794500-r383` = commit `ca4796c0e78ec07e45c76f1d9dcb834c1f5231b6`.  If the tag or the repository is gone: the tag `pin/v18-919794500-r383` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), the same commit |
 | this repository | all nine files in `patches/`, in this order: `J1-*`, `J2-*-prefill-a-*`, `J3-*`, `J4-*`, `J5-*`, `J6-*`, `J7-*`, `J2-*-prefill-b-*`, `FW1-*` (J2 v16 is the two J2 files; part b needs J4-J7's server and state code, so it goes after J7; FW1 builds on J2's K1 and goes last) |
-| frankenstein-wmma | commit `9ba570e4fdabb73a816caf2e34d7c7930623e115` of [overdoingism/frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma): its code objects `frank_v2.co` and `frank_v2_glu.co`, assembled with the ROCm below ([checkpoints](#checkpoints) for their SHA-256) |
+| frankenstein-wmma | commit `2ed6126ba4763585bc68de501d1aad678cabb343` of [overdoingism/frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma): its code objects `frank_v2.co` and `frank_v2_glu.co`, assembled with the ROCm below ([checkpoints](#checkpoints) for their SHA-256) |
 | ROCm | 10.0.0 with hipBLASLt.  Linux: AMD's TheRock Python packages `rocm[libraries,devel,device-gfx1201]==10.0.0`, whose `_rocm_sdk_devel` folder is the ROCm root.  Windows: TheRock's `therock-dist-windows-gfx120X-all-10.0.0` (URL and SHA-256 in the [CI workflow](.github/workflows/windows-gfx1201.yml)).  HIP compiler: that release's clang (`AMD clang version 23.0.0git`, llvm-project `8f497e0992fb`) |
 | compilers, build tools | Linux: GCC 13.3 for C / C++, CMake 3.28, make.  Windows: the SDK's clang for C, C++ and HIP, Visual Studio 2022 (not 2026) for the libraries and tools, CMake 4.3, Ninja, Git for Windows |
 | GPU | gfx1201 (Radeon AI PRO R9700).  gfx1200 takes the same paths but is untested |
@@ -66,7 +66,7 @@ applied by its own script, then this repository's nine patch files, built with t
 | J1 to J7 (J2 part a only) | `git add -A`, then `git write-tree` | `6debc2bbfb7e8d63780372a4ff87fa32151908c6` |
 | the J files (J2 part b after J7) | `git add -A`, then `git write-tree` | `87a63d7f253e92e1c3a9c5eba3b1d1e90e86d42d` |
 | all nine files (FW1 last) | `git add -A`, then `git write-tree` | `e86e84331839d66f207c8fe05eefe1cb77031839` |
-| frankenstein-wmma's code objects | `sha256sum` | `frank_v2.co` `2b886fff9281b41dd816efcd45a9cf7c9da1cc59cf1fe1cc49962093ee8e44a5`, `frank_v2_glu.co` `97882e976f1886c144c84d6b7dc1170caabbdafe09d95451a03855c23dc29276` |
+| frankenstein-wmma's code objects | `sha256sum` | `frank_v2.co` `af5de0cb175c106736e34eee2814d4647dfac098de0ec2a0bbbd0ba63e5b157d`, `frank_v2_glu.co` `e87ee543816ce2d1b12a968ff7976f8589feb3fa9decac9d8329778e02b29a91` |
 
 `git apply` leaves the new files untracked, so the three checks after it stage everything first (that changes no file).  A build
 folder named `build*` at the top is ignored by llama.cpp's `.gitignore`; check before configuring if it lives elsewhere

@@ -3,6 +3,22 @@
 Every update of this repository, newest first.  The short table is in the [README](README.md#history).  Written with
 Claude (AI).
 
+## 2026-12-02: FW1 v3, the kernels fixed
+
+Version `2026120204`.  The same patches (FW1's file renamed v3, its text unchanged) with frankenstein-wmma `2ed6126` instead of
+`9ba570e` ([BUILD.md](BUILD.md): its commit and the code objects' SHA-256).
+
+- frankenstein-wmma's 2026-11-29 change dropped the wait at all 18 boundaries between two K steps of its main loop.  Six of them
+  start a half-block whose loads overwrite the register slot the half before read; in the kernel's expert scheduling mode the
+  hardware does not stop a load from overwriting operands that an unfinished WMMA still reads.  The result: occasional wrong sums
+  in the last bits, depending on timing.  It showed on 512-row weights (the K and V projections of Qwen3.6-35B-A3B, whose GEMMs put
+  few waves on each SIMD): the same request on the same server could give another text at a near tie.  A kernel run alone never
+  showed it.  `2ed6126` keeps those six waits and drops only the 12 between the two K steps of one half-block (the hardware handles
+  the accumulators).
+- With it, that model gave the same text for the same request every time (one slot, each request three times, four server starts),
+  every K1 shape's first call was bit-identical to hipBLASLt, and Qwen3.8-27B's 22 server requests were the same as with `9ba570e`.
+  Its speed against the earlier kernels was not measured.
+
 ## 2026-12-01: rdna-boosts r383, J1 v6 and J6 v12
 
 Version `2026120123`.  On rdna-boosts `v18-919794500-r383` (llama.cpp `919794500`): J1 v6, J2 v16, J3 v6, J4 v1,

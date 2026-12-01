@@ -1,6 +1,6 @@
 # Llama-Frankenstein
 
-**Latest: 2026120123**
+**Latest: 2026120204**
 
 Patches for [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) on AMD RDNA4 (gfx1201, Radeon AI PRO
 R9700).  They sew techniques from published papers onto llama.cpp and rdna-boosts, a body sewn together from the parts of
@@ -12,7 +12,7 @@ trees and where to get each: [BUILD.md](BUILD.md).
 
 | | version |
 |---|---|
-| Llama-Frankenstein (these patches) | `2026120123` |
+| Llama-Frankenstein (these patches) | `2026120204` |
 | llama.cpp | master `919794500` (build `b12597`) |
 | llama-cpp-rdna-boosts | `v18-919794500-r383` |
 | ROCm | 10.0.0 (AMD's TheRock packages; the libraries loaded at run time come from it too) |
@@ -67,7 +67,7 @@ again since.
 | date | update |
 |---|---|
 | 2026&#8209;11&#8209;30 | [A fresh start](HISTORY.md#2026-11-30-a-fresh-start), version `2026113013`: J1-J7 and FW1 on `v18-919794500-r382` |
-| 2026&#8209;12&#8209;01 | Latest minor update: [rdna-boosts r383, J1 v6 and J6 v12](HISTORY.md#2026-12-01-rdna-boosts-r383-j1-v6-and-j6-v12), version `2026120123` |
+| 2026&#8209;12&#8209;02 | Latest minor update: [FW1 v3, the kernels fixed](HISTORY.md#2026-12-02-fw1-v3-the-kernels-fixed), version `2026120204` |
 
 The version is the date and hour (24-hour, UTC+8) of the commit that last changed the patches or the build guide, with
 `.2` and so on for another such release in the same hour; an update of the other documents keeps it.  Every update in
@@ -86,7 +86,7 @@ here.
 | llama.cpp | commit `919794500475862f6768c353255469dc661cb734` (master, build `b12597`) |
 | llama-cpp-rdna-boosts | release `v18-919794500-r383`, commit `ca4796c0e78ec07e45c76f1d9dcb834c1f5231b6`, applied with its own `scripts/apply-all.sh`; the same commit is the tag `pin/v18-919794500-r383` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), kept in case the original goes away |
 | this repository | the nine patch files in [`patches/`](patches), all of them, in the order J1, J2 part a, J3 to J7, J2 part b, FW1 |
-| frankenstein-wmma | commit `9ba570e4fdabb73a816caf2e34d7c7930623e115`: the code objects `frank_v2.co` and `frank_v2_glu.co`, embedded with `GGML_HIP_FRANK_WMMA_DIR` |
+| frankenstein-wmma | commit `2ed6126ba4763585bc68de501d1aad678cabb343`: the code objects `frank_v2.co` and `frank_v2_glu.co`, embedded with `GGML_HIP_FRANK_WMMA_DIR` |
 | ROCm | 10.0.0 with hipBLASLt, the HIP code compiled for gfx1201 |
 
 The method, the principles, a tree hash to check after each stage and the pitfalls, for Linux and Windows:
