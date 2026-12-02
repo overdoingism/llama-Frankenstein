@@ -3,6 +3,45 @@
 Every update of this repository, newest first.  The short table is in the [README](README.md#history).  Written with
 Claude (AI).
 
+## 2026-12-03: rdna-boosts r403, J2 v17 and J3 v7
+
+Version `2026120302`.  On rdna-boosts `v18-81a22ceb7-r403` (llama.cpp `81a22ceb7`, 269 commits after `919794500`): J1 v6.1,
+J2 v17, J3 v7, J4 v1, J5 v3.1, J6 v12.1, J7 v3.3, FW1 v3.1.
+
+- rdna-boosts r400 moved to llama.cpp `81a22ceb7`: among its changes llama.cpp's Gated DeltaNet rollback by replay
+  (rdna-boosts keeps its snapshots as the default and puts the replay behind `LLAMA_RS_REPLAY=1`), the Inkling-2 models, a
+  weight scale applied inside the matmul, and BF16 activations for `MUL_MAT`.  r401-r403 fix MoE and Inkling paths.
+- The groups follow those changes; the decimals mark versions changed only for that:
+  - J1 v6.1: the attention kernels find rdna-boosts' derived-mask inputs where they moved (llama.cpp's new indexed
+    attention bias took their slots); F8 and the 9-16 row halves leave a layer with such a bias to the stock kernels.
+  - J3: its anchors and llama.cpp's replay sit side by side; `LLAMA_RS_REPLAY=1` turns the anchors off.
+  - J6 v12.1: one call passes llama.cpp's new weight-scale argument.
+  - J7 v3.3: the state restore follows llama.cpp's reworked function; a failed prompt-cache restore clears idle slots and
+    tries again, as llama.cpp now does.
+  - J2 and FW1 v3.1: a matmul with a weight scale (llama.cpp's scaled NVFP4 weights, since r400) is no longer folded with
+    the residual ADD (J2) or into the SwiGLU GEMM (FW1), which would have dropped the scale.  Models without weight scales
+    are unchanged.
+- J2 v17: the Gated DeltaNet prefill writes its bf16 rows for exactly the chunked part the dispatch runs.  Before, with an
+  n-gram draft cap above 15 (`--spec-ngram-mod-n-max` above 15, `--spec-type ngram-mod` at llama.cpp's default of 64, or
+  ngram-simple's default size of 48), the first prompt longer than the verify batch stopped llama-server at an assert in
+  `gated_delta_net.cu`; every earlier version of this repository had it.  A mismatch now falls back to the f32 path with
+  one warning.
+- J3 v7: llama-server saves the recurrent state before it verifies a draft longer than the Gated DeltaNet snapshots (a
+  speculative checkpoint).  The save replayed the pending rollback layer by layer (48 small graphs), and asking for the
+  state's size did the same again.  Now only the save replays, once, in one graph per device: the save 17.1-17.8 ms →
+  2.1-2.5 ms, a whole-file rewrite with n-gram drafts +20.1 % (greedy, the same text); other requests unchanged.
+- Stock rdna-boosts r403 (and `FRANK_ALL=0`, which turns J3's anchors off) can stop llama-server with several slots: with 4
+  slots, `--kv-unified` and n-gram plus DFlash2 drafts, `failed to remove sequence ...` in `common.cpp` at the first
+  concurrent requests.  A cell moved out of a batch loses its rollback bound there; the defaults here take J3's anchors
+  and do not reach it.  A fix is proposed upstream:
+  [stew675/llama-cpp-rdna-boosts#414](https://github.com/stew675/llama-cpp-rdna-boosts/pull/414).
+
+On r403 these groups gave the same text as version `2026120204` on r383 for 22 server requests (UD-Q4_K_XL, 2 slots, the
+GPU-resident loop), and at 48K (zh / en) the same tokens and top-10 log-probs; decode per step 38.10 ms at 8K and 46.02 ms
+at 110K (r383: 38.10 and 45.99).  With 4 slots and 16 requests (UD-Q4_K_XL and Qwen3.6-35B-A3B, one at a time and
+concurrent): no errors, the same text in the sequential rounds.  The README's [Performance](README.md#performance) was not
+measured again.
+
 ## 2026-12-02: FW1 v3, the kernels fixed
 
 Version `2026120204`.  The same patches (FW1's file renamed v3, its text unchanged) with frankenstein-wmma `2ed6126` instead of

@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu b/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
-index 576a93f62..fa404d969 100644
+index c09eadb4c..15038fd3b 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
-@@ -2454,6 +2454,12 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+@@ -3094,6 +3094,12 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
              ggml_cuda_lf_kq8_mul_mat_add(*cuda_ctx, cgraph->nodes[i], cgraph->nodes[i + 1])) {
          return 1;
      }
@@ -12,11 +12,11 @@ index 576a93f62..fa404d969 100644
 +            return n_glu;
 +        }
 +    }
-     if (const int n_cont_gate = ggml_cuda_cont_gate_q8_1_try_fuse(cuda_ctx, cgraph, i)) {
-         return n_cont_gate;
-     }
+ 
+     // A SCALED matmul (upstream a38695013 moved the weight scale onto the matmul operand, src[2+i] / src[3+i]) must
+     // not enter a fused arm that does not thread that scale: the arm elides the graph node that would have applied it
 diff --git a/ggml/src/ggml-cuda/lf-kq-blas.cu b/ggml/src/ggml-cuda/lf-kq-blas.cu
-index c888ee020..fb7bf85cc 100644
+index 94eee7393..4e94faef8 100644
 --- a/ggml/src/ggml-cuda/lf-kq-blas.cu
 +++ b/ggml/src/ggml-cuda/lf-kq-blas.cu
 @@ -22,6 +22,14 @@
@@ -1090,7 +1090,7 @@ index c888ee020..fb7bf85cc 100644
      lf_kq8_act_reserve(ac, L.need, stream);
      unsigned int * cb = (unsigned int *) (ac.ptr + L.o_cb);
      CUDA_CHECK(cudaMemsetAsync(cb, 0, (size_t) K * 4, stream));
-@@ -2138,6 +2784,240 @@ unsigned int * ggml_cuda_lf_kq8_amax_take(ggml_backend_cuda_context & ctx, const
+@@ -2138,6 +2784,243 @@ unsigned int * ggml_cuda_lf_kq8_amax_take(ggml_backend_cuda_context & ctx, const
  }
  
  
@@ -1266,6 +1266,9 @@ index c888ee020..fb7bf85cc 100644
 +    }
 +    ggml_tensor * gate = glu->src[0], * up = glu->src[1];
 +    if (!((gate == n0 && up == n1) || (gate == n1 && up == n0))) return 0;
++    // a weight scale on either matmul (ggml_cuda_mm_scaled): the epilogue does not apply it, and the GLU it writes leaves the
++    // scale's post-pass nothing to scale -- the matmuls then run unfused, as ggml_cuda_try_fuse leaves every other scaled one
++    if (ggml_cuda_mm_scaled(gate) || ggml_cuda_mm_scaled(up)) return 0;
 +    const ggml_tensor * wg = gate->src[0], * wu = up->src[0], * src1 = gate->src[1];
 +    if (up->src[1] != src1 || !ggml_are_same_shape(wg, wu) || !ggml_are_same_shape(glu, gate) || gate->type != GGML_TYPE_F32 ||
 +        up->type != GGML_TYPE_F32 || !ggml_is_contiguous(gate) || !ggml_is_contiguous(up)) {
@@ -1524,10 +1527,10 @@ index 0928c6cbe..dc8c187df 100644
      ggml_cuda_op_unary_gated<op_relu>(ctx, dst);
  }
 diff --git a/ggml/src/ggml-hip/CMakeLists.txt b/ggml/src/ggml-hip/CMakeLists.txt
-index 06b867857..3ec3a0986 100644
+index 7730cf297..d51ad91a0 100644
 --- a/ggml/src/ggml-hip/CMakeLists.txt
 +++ b/ggml/src/ggml-hip/CMakeLists.txt
-@@ -181,3 +181,28 @@ if (FRANK_HIPBLASLT)
+@@ -252,3 +252,28 @@ if (FRANK_HIPBLASLT)
          message(STATUS "FRANK_HIPBLASLT: hipBLASLt not found, FRANK_KQ_BLAS compiled out")
      endif()
  endif()

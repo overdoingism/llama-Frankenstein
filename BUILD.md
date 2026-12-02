@@ -16,9 +16,9 @@ applied by its own script, then this repository's nine patch files, built with t
 
 | what | version |
 |---|---|
-| llama.cpp | commit `919794500475862f6768c353255469dc661cb734` (master, the build tag `b12597`, 238 commits after `v1.0.0`; also in rdna-boosts' `release.json`, field `base`) |
-| llama-cpp-rdna-boosts | release tag `v18-919794500-r383` = commit `ca4796c0e78ec07e45c76f1d9dcb834c1f5231b6`.  If the tag or the repository is gone: the tag `pin/v18-919794500-r383` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), the same commit |
-| this repository | all nine files in `patches/`, in this order: `J1-*`, `J2-*-prefill-a-*`, `J3-*`, `J4-*`, `J5-*`, `J6-*`, `J7-*`, `J2-*-prefill-b-*`, `FW1-*` (J2 v16 is the two J2 files; part b needs J4-J7's server and state code, so it goes after J7; FW1 builds on J2's K1 and goes last) |
+| llama.cpp | commit `81a22ceb7bf3026860664cc08d8918849c7ad65d` (master, the build tag `b12866`, 507 commits after `v1.0.0`; also in rdna-boosts' `release.json`, field `base`) |
+| llama-cpp-rdna-boosts | release tag `v18-81a22ceb7-r403` = commit `be4244d9de9c882f2ab1c3e8bd10aa337b4a984c`.  If the tag or the repository is gone: the tag `pin/v18-81a22ceb7-r403` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), the same commit |
+| this repository | all nine files in `patches/`, in this order: `J1-*`, `J2-*-prefill-a-*`, `J3-*`, `J4-*`, `J5-*`, `J6-*`, `J7-*`, `J2-*-prefill-b-*`, `FW1-*` (J2 v17 is the two J2 files; part b needs J4-J7's server and state code, so it goes after J7; FW1 builds on J2's K1 and goes last) |
 | frankenstein-wmma | commit `2ed6126ba4763585bc68de501d1aad678cabb343` of [overdoingism/frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma): its code objects `frank_v2.co` and `frank_v2_glu.co`, assembled with the ROCm below ([checkpoints](#checkpoints) for their SHA-256) |
 | ROCm | 10.0.0 with hipBLASLt.  Linux: AMD's TheRock Python packages `rocm[libraries,devel,device-gfx1201]==10.0.0`, whose `_rocm_sdk_devel` folder is the ROCm root.  Windows: TheRock's `therock-dist-windows-gfx120X-all-10.0.0` (URL and SHA-256 in the [CI workflow](.github/workflows/windows-gfx1201.yml)).  HIP compiler: that release's clang (`AMD clang version 23.0.0git`, llvm-project `8f497e0992fb`) |
 | compilers, build tools | Linux: GCC 13.3 for C / C++, CMake 3.28, make.  Windows: the SDK's clang for C, C++ and HIP, Visual Studio 2022 (not 2026) for the libraries and tools, CMake 4.3, Ninja, Git for Windows |
@@ -33,7 +33,7 @@ applied by its own script, then this repository's nine patch files, built with t
    commits; when `jq` is installed it also compares the result with the tree in its `release.json`.
 3. This repository's nine patch files with `git apply`, in the order J1, J2 part a, J3, J4, J5, J6, J7, J2 part b, FW1,
    each checked with `git apply --check` right before it is applied: each patch builds on the ones before it, so checking
-   them all up front fails.  J2 part b goes after J7: J2 v16 is the two J2 files together, and part b needs J4-J7's server
+   them all up front fails.  J2 part b goes after J7: J2 v17 is the two J2 files together, and part b needs J4-J7's server
    and state code.  FW1 goes last.  They are plain diffs; nothing more is committed.
 4. frankenstein-wmma's two code objects, made from its pinned commit with the same ROCm's clang
    ([below](#frankenstein-wmma-code-objects)).
@@ -61,11 +61,11 @@ applied by its own script, then this repository's nine patch files, built with t
 
 | after | command | tree |
 |---|---|---|
-| the llama.cpp checkout | `git rev-parse HEAD^{tree}` | `916941663346eb86004bed77f74e90fcf9c43126` (`release.json` field `base_tree`) |
-| `apply-all.sh` | `git rev-parse HEAD^{tree}` | `585cce84e79bb0f5fb68dfd9da4fc8d64f0f4f55` (`release.json` field `tree`); the branch tip is commit `f584ff670662743d6f2cfb614cd539325dd64b50` (field `tip`) |
-| J1 to J7 (J2 part a only) | `git add -A`, then `git write-tree` | `6debc2bbfb7e8d63780372a4ff87fa32151908c6` |
-| the J files (J2 part b after J7) | `git add -A`, then `git write-tree` | `87a63d7f253e92e1c3a9c5eba3b1d1e90e86d42d` |
-| all nine files (FW1 last) | `git add -A`, then `git write-tree` | `e86e84331839d66f207c8fe05eefe1cb77031839` |
+| the llama.cpp checkout | `git rev-parse HEAD^{tree}` | `b12c13b263991087c4d0c9deab12d437d1199130` (`release.json` field `base_tree`) |
+| `apply-all.sh` | `git rev-parse HEAD^{tree}` | `1b83702f77de99d6e752bfdbc2af698f13c77521` (`release.json` field `tree`); the branch tip is commit `22658f1ac0952e90bce0f658ad5f7b09fdf27783` (field `tip`) |
+| J1 to J7 (J2 part a only) | `git add -A`, then `git write-tree` | `01aa2f7cc548a88aa0b01f2a4a3660f614646c1c` |
+| the J files (J2 part b after J7) | `git add -A`, then `git write-tree` | `738fe8381747add3339adbdc15531967f2529685` |
+| all nine files (FW1 last) | `git add -A`, then `git write-tree` | `b77da29640f284b5ca197a87a39c51e1b7f1e76d` |
 | frankenstein-wmma's code objects | `sha256sum` | `frank_v2.co` `af5de0cb175c106736e34eee2814d4647dfac098de0ec2a0bbbd0ba63e5b157d`, `frank_v2_glu.co` `e87ee543816ce2d1b12a968ff7976f8589feb3fa9decac9d8329778e02b29a91` |
 
 `git apply` leaves the new files untracked, so the three checks after it stage everything first (that changes no file).  A build
@@ -118,14 +118,14 @@ them.
 
 All systems:
 
-- Compare `git rev-parse v18-919794500-r383^{commit}` with the commit above.  This release's tag is annotated:
+- Compare `git rev-parse v18-81a22ceb7-r403^{commit}` with the commit above.  This release's tag is annotated:
   `git rev-parse <tag>` without `^{commit}` prints the tag object instead.  The `pin/` tag in the fork points at the commit
   itself.
 - `apply-all.sh` needs a clean llama.cpp tree and no existing `rdna-boosts` branch (it sets the committer identity
   itself).  Without `jq` it skips its tree check without saying so: check the tree yourself.  If it reports that it fell
   back to `git am -3`, the base was not the pinned commit.  Do not pass `--include-optional` or `--include-beta`: the
-  result is then not the measured tree.  It prints one `new blank line at EOF` warning while applying; harmless, the tree
-  check covers it.
+  result is then not the measured tree.  It prints three `new blank line at EOF` warnings while applying; harmless, the tree
+  check covers them.
 - `git apply` of J6 warns about one new blank line at the end of a file (`ggml/src/ggml-cuda/spec-step.cu`).  Harmless:
   the patch is applied as it is, and the tree check above includes that line.
 - Configure logs `UI: no assets available - building without an embedded UI` with `LLAMA_USE_PREBUILT_UI=OFF`, and may

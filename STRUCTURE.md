@@ -5,12 +5,12 @@ from, and the lossy parts with their KLD.  The short table is in the [README](RE
 [HISTORY.md](HISTORY.md).
 Written with Claude (AI).
 
-The seven groups follow the order of inference.  Each is one patch, `J<n>-919-<part>-v<version>.patch`, except J2, which
-is two: `J2-919-prefill-a-v16.patch` and `J2-919-prefill-b-v16.patch` (J2 v16 is both).  They are applied in number order on
-rdna-boosts `v18-919794500-r383`, with J2's part b after J7: it needs J4-J7's server and state code.  FW1
-(`FW1-919-wmma-v3.patch`) puts K1's and M4's GEMMs on kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma)
-and goes last.  The files in order: J1 attention v6, J2 prefill-a v16, J3 decode v6, J4 sampling v1, J5 speculative v3.1,
-J6 step v12, J7 state v3.2, J2 prefill-b v16, FW1 wmma v3.  A group alone is not guaranteed to build; every part has a
+The seven groups follow the order of inference.  Each is one patch, `J<n>-81a-<part>-v<version>.patch`, except J2, which
+is two: `J2-81a-prefill-a-v17.patch` and `J2-81a-prefill-b-v17.patch` (J2 v17 is both).  They are applied in number order on
+rdna-boosts `v18-81a22ceb7-r403`, with J2's part b after J7: it needs J4-J7's server and state code.  FW1
+(`FW1-81a-wmma-v3.1.patch`) puts K1's and M4's GEMMs on kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma)
+and goes last.  The files in order: J1 attention v6.1, J2 prefill-a v17, J3 decode v7, J4 sampling v1, J5 speculative v3.1,
+J6 step v12.1, J7 state v3.3, J2 prefill-b v17, FW1 wmma v3.1.  A group alone is not guaranteed to build; every part has a
 switch.  A version with a decimal (`v4.1`) is
 a group adapted to a new base or a small follow-up to the version before; its next change drops the decimal.
 
@@ -150,7 +150,7 @@ The large-batch path apart from attention.  Part a holds everything but the own 
 
 | part | what | switch | type |
 |---|---|---|---|
-| K1 | prefill matmuls of K-quant weights through hipBLASLt in fp8 (or f16), on batches of 384 tokens or more (f16: 640; 1024 on weights under 20M elements); the largest activation channels of each batch get a second fp8 term for their rounding errors in the same GEMM; the residual ADD goes into the GEMM (in f16 too, unless the algorithms are timed); NVFP4 weights convert to fp8 in one step (from v16; the same bytes as through f16) | `FRANK_KQ_BLAS` (`fp8` when every GPU is a gfx1201; `fp8b`: fp8 with the own f16 GEMM and the tail batch on, part b), `_FP8_KEEP` (64), `_ADD` (on) | speed/lossy |
+| K1 | prefill matmuls of K-quant weights through hipBLASLt in fp8 (or f16), on batches of 384 tokens or more (f16: 640; 1024 on weights under 20M elements); the largest activation channels of each batch get a second fp8 term for their rounding errors in the same GEMM; the residual ADD goes into the GEMM (in f16 too, unless the algorithms are timed; not for a matmul with a weight scale, from v17); NVFP4 weights convert to fp8 in one step (from v16; the same bytes as through f16) | `FRANK_KQ_BLAS` (`fp8` when every GPU is a gfx1201; `fp8b`: fp8 with the own f16 GEMM and the tail batch on, part b), `_FP8_KEEP` (64), `_ADD` (on) | speed/lossy |
 | own f16 GEMM | a WMMA f16 GEMM that decodes Q4_K / Q5_K / Q6_K / IQ4_XS / Q8_0 weights inside the kernel (the same f16 values as K1 f16's conversion, f32 accumulation): with K1 f16 it replaces hipBLASLt from 128 tokens; with K1 fp8 it takes the batches below K1's threshold instead of MMQ.  Part b | `FRANK_KQ_BLAS_OWN` (off; on with `fp8b`) | speed |
 | batch amax | the f16 conversion of K1 f16 and the own f16 GEMM scales a batch by one power of two from its largest activation: the kernels that write the input (an RMS norm with its weight, a GLU, a gated unary with its multiply) fold their channel maxima into a buffer per stream, and a small kernel takes the largest; without such a producer, one pass of float4 loads over the input; the conversion writes eight values a thread.  The same output.  Part b | — | speed |
 | tail batch | the last 256 tokens of a long prompt in a batch of their own through the own f16 GEMM (or MMQ), so the state and the keys and values the reply starts from are not computed in fp8; with K1 fp8 only, prompts long enough by a cost measured at load.  Part b | `FRANK_KQ_BLAS_TAIL` (off, `own` with `fp8b`; `own`, `mmq`), `_N` (256), `_MIN_CTX` (`auto`), `_BUDGET` (4.5) | fix |
@@ -160,7 +160,7 @@ The large-batch path apart from attention.  Part a holds everything but the own 
 | prompt tail | a batch of 384 tokens or more that ends its prompts with output tokens hands those outputs to a decode-sized batch, so the logits a prompt ends with do not come from K1's prefill matmuls.  Batches with an output for every token (perplexity), embeddings and non-causal models are unchanged | `FRANK_PP_TAIL` (on), `_MIN` (384) | fix |
 | M4 | MXFP4 weights converted exactly to fp8 for K1's GEMM, from 64 tokens | `FRANK_MXFP4_DIRECT` (`blaslt`) | speed/lossy |
 | draft ubatch | the draft model's ubatch capped at 512: about 0.7 GiB less VRAM with `-ub 2048` | `FRANK_DRAFT_UB` (512) | memory |
-| fused prefill | the attention output gate reads Q in place; Q / K norm, rope and the FWHT in one kernel; one-step fp8 conversion of Q8_0 / IQ4_NL weights; Gated DeltaNet: the convolution with the q / k norm, the output norm with the SiLU gate, chunked rows in bf16 for the own kernel | switches in [SWITCHES.md](SWITCHES.md) | speed |
+| fused prefill | the attention output gate reads Q in place; Q / K norm, rope and the FWHT in one kernel; one-step fp8 conversion of Q8_0 / IQ4_NL weights; Gated DeltaNet: the convolution with the q / k norm, the output norm with the SiLU gate, chunked rows in bf16 for the own kernel (from v17 exactly the rows the dispatch runs chunked; a mismatch falls back to f32) | switches in [SWITCHES.md](SWITCHES.md) | speed |
 | own Gated DeltaNet kernel | chunked Gated DeltaNet prefill on an own WMMA kernel (128-dim heads): per chunk of 64 tokens and key head, K Kᵀ and Q Kᵀ once for the value heads that share the key head; per 64 value columns the state stays in f32 in the WMMA accumulators, and each 16-token block is solved by forward substitution; bf16 operands, f32 accumulation.  Replaces rdna-boosts' chunked kernel | `FRANK_GDN_OWN` (on; `0` = rdna-boosts' kernel) | speed/diff |
 
 - Code: ggml (MIT): the own Gated DeltaNet kernel and the own f16 GEMM are built on the WMMA tile helpers of `mma.cuh`
@@ -203,7 +203,7 @@ Batches of 1-16 tokens apart from attention.
 | part | what | switch | type |
 |---|---|---|---|
 | mmvk | Q4_K / Q5_K / Q6_K matmuls of 1-8 tokens keep the activations in registers across several weight rows; the matmuls that read one input go out as one launch.  The dot product of each weight block with the activations is llama.cpp's own (`vecdotq.cuh`, from v6).  On when llama-server verifies drafts.  IQ4_XS / IQ4_NL / MXFP4 take it too (from v5.4), and NVFP4 (from v5.5); their values change: [lossy parts](#lossy-parts) | `FRANK_MMVK` (2), `FRANK_MMVK_EXT` (7) | speed/diff |
-| Gated DeltaNet verification | each slot keeps two recurrent-state planes (after its last batch, and the one that batch started from) and per-token replay factors instead of one full state per draft token; a partly rejected draft is replayed.  About 1 GiB less VRAM with 2 slots on Qwen3.8-27B.  After a verify batch the state after it is not written: the next batch always starts from the state the batch started from and replays the accepted tokens, also when all were accepted (0.1-0.5% less time per step).  The verify kernel reads and writes the state with non-temporal hints | `FRANK_RS_ANCHOR` (on), `FRANK_RS_REPLAY_ALL` (on), `FRANK_GDN_NT` (on) | memory, speed |
+| Gated DeltaNet verification | each slot keeps two recurrent-state planes (after its last batch, and the one that batch started from) and per-token replay factors instead of one full state per draft token; a partly rejected draft is replayed.  About 1 GiB less VRAM with 2 slots on Qwen3.8-27B.  After a verify batch the state after it is not written: the next batch always starts from the state the batch started from and replays the accepted tokens, also when all were accepted (0.1-0.5% less time per step).  The verify kernel reads and writes the state with non-temporal hints.  A speculative checkpoint (llama-server's save of the state before a draft longer than the snapshots) replays a pending rollback once, in one graph per device, and asking for the state's size replays nothing (from v7: the save 17.8 → 2.5 ms).  Off with `LLAMA_RS_REPLAY=1` (llama.cpp's replay, rdna-boosts' since r400) | `FRANK_RS_ANCHOR` (on), `FRANK_RS_REPLAY_ALL` (on), `FRANK_GDN_NT` (on) | memory, speed |
 | fused decode | the draft model's convolution, the Gated DeltaNet convolution state, the norm before quantization in registers; one empty block against the gfx1201 grid stall on mmvk.  The output norm with the SiLU gate is rdna-boosts' since r353 (sent from here; `GGML_CUDA_FUSE_GDN_NORM_GATE_SILU`) | switches in [SWITCHES.md](SWITCHES.md); `GGML_CUDA_GRID_STALL_PAD` (rdna-boosts') | speed |
 | int2 draft head | the DFlash2 draft model's output layer is scored from a resident int2 copy of its weight (asymmetric, 64 values per group); the best 512 of each column are recomputed through mmvk, bit for bit as the plain path computes them, and the rest are set to -inf.  When the true top 16 is not among the 512, only that draft changes, never the verified output.  About 2% less time per step and 0.4 GiB more VRAM (outside `--fit`; if it cannot be allocated the plain path stays).  On with one RDNA4 GPU | `FRANK_HEAD_INT2` (on) | speed |
 
@@ -297,7 +297,8 @@ attention (r359, opt-in) stays off while the loop or its slab is switched on: th
 
 K1 fp8's and M4's GEMMs run on two kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma) (MIT; its
 README gives their origin), embedded at build time with `GGML_HIP_FRANK_WMMA_DIR` ([BUILD.md](BUILD.md#frankenstein-wmma-code-objects)).
-On by default with one gfx1201 and K1 `fp8`; without the build option nothing changes.
+On by default with one gfx1201 and K1 `fp8`; without the build option nothing changes.  A matmul with a weight scale
+(llama.cpp's scaled NVFP4 weights) stays out of the SwiGLU GEMM (v3.1, on r403).
 
 v3 (2026-12-02) is v2's patch text with frankenstein-wmma `2ed6126`'s kernels: the earlier kernels (`9ba570e`, from 2026-11-29)
 dropped a wait that keeps a load from overwriting operands an unfinished WMMA still reads, and could give occasional wrong sums
