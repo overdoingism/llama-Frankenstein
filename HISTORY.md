@@ -3,6 +3,14 @@
 Every update of this repository, newest first.  The short table is in the [README](README.md#history).  Written with
 Claude (AI).
 
+## 2026-12-03: the n-gram cap of 30 in the README
+
+Documentation only; the version stays `2026120302`.  The README's option table now gives `--spec-ngram-mod-n-max 30`
+(it said 15).  A cap above 15 needs this version or later: J2 v17 removed the assert that stopped llama-server above 15.
+On Qwen3.8-27B UD-Q4_K_XL with n-gram plus DFlash2 drafts (greedy, one slot), a cap of 30 made a whole-file rewrite
+22.3 % faster than 15 (14.57 instead of 10.69 tokens per step); tool-calling requests, code, continuations and sampled
+requests stayed within 0.2 %.
+
 ## 2026-12-03: rdna-boosts r403, J2 v17 and J3 v7
 
 Version `2026120302`.  On rdna-boosts `v18-81a22ceb7-r403` (llama.cpp `81a22ceb7`, 269 commits after `919794500`): J1 v6.1,

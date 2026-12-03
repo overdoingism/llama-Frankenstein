@@ -67,7 +67,7 @@ again since.
 | date | update |
 |---|---|
 | 2026&#8209;11&#8209;30 | [A fresh start](HISTORY.md#2026-11-30-a-fresh-start), version `2026113013`: J1-J7 and FW1 on `v18-919794500-r382` |
-| 2026&#8209;12&#8209;03 | Latest minor update: [rdna-boosts r403, J2 v17 and J3 v7](HISTORY.md#2026-12-03-rdna-boosts-r403-j2-v17-and-j3-v7), version `2026120302` |
+| 2026&#8209;12&#8209;03 | Latest minor update: [the n-gram cap of 30 in the README](HISTORY.md#2026-12-03-the-n-gram-cap-of-30-in-the-readme), after [rdna-boosts r403, J2 v17 and J3 v7](HISTORY.md#2026-12-03-rdna-boosts-r403-j2-v17-and-j3-v7), version `2026120302` |
 
 The version is the date and hour (24-hour, UTC+8) of the commit that last changed the patches or the build guide, with
 `.2` and so on for another such release in the same hour; an update of the other documents keeps it.  Every update in
@@ -118,7 +118,7 @@ HSA_USERPTR_FOR_PAGED_MEM=0 ./llama-server -m Qwen3.8-27B-UD-Q5_K_M.gguf -ngl 99
 | `-fa on -ctk q8_0r -ctv q8_0r` | J1's `q8_0r` cache (the same memory as `q8_0`) and its decode / verify kernel.  The fp8 prefill attention runs on `q8_0r` and `q8_0`, the 9-16 row halves only on `q8_0`; on `q8_0r` a draft's verification of up to 31 rows runs on the `q8_0r` kernel (`FRANK_FA_Q8R_PACKED`).  A layer the `q8_0r` kernel does not take (a head size other than 256, as the DFlash2 draft model's; more than 6 query heads per KV head; attention sinks) keeps `q8_0` and logs it. |
 | `-md ... -ngld 99 --spec-draft-n-max 5`, `--spec-type draft-dflash` | The DFlash2 draft model, for Qwen3.8-27B only ([z-lab/Qwen3.8-27B-DFlash2-GGUF](https://huggingface.co/z-lab/Qwen3.8-27B-DFlash2-GGUF), Q4_K_M).  The adaptive width, the int2 draft head and the GPU-resident loop act only with it; mmvk's default and the Gated DeltaNet verification act with any drafts.  With any other model leave out the last three lines. |
 | `--spec-draft-sampling probabilistic` | llama.cpp's own: sampled drafts, verified exactly by rejection sampling (it matters at temperature > 0).  J5's lenience (lossy, off by default) builds on it. |
-| `--spec-type ngram-mod,draft-dflash --spec-ngram-mod-n-max 15 --spec-ngram-mod-n-match 30` | Not in the command above.  J5's n-gram drafts from the prompt act only with an n-gram type, put before DFlash2; with them the n-min defaults to 1. |
+| `--spec-type ngram-mod,draft-dflash --spec-ngram-mod-n-max 30 --spec-ngram-mod-n-match 30` | Not in the command above.  J5's n-gram drafts from the prompt act only with an n-gram type, put before DFlash2; with them the n-min defaults to 1.  A cap above 15 needs version `2026120302` or later (J2 v17; earlier versions stop llama-server at an assert): here a cap of 30 made a whole-file rewrite 22 % faster than 15 and left other requests unchanged. |
 | `--poll` | Nothing to set.  Windows builds have no OpenMP, so at llama.cpp's default `--poll 50` the CPU thread pool would spin after the CPU part of every step (4.2-4.4 cores on a Ryzen 7 5700G while generating, 0.85-0.91 at 0, the same speed and text): J6 makes `--poll 0` the default there. |
 
 **Environment.**  `HSA_USERPTR_FOR_PAGED_MEM=0` is ROCm's own variable, Linux only.  By default ROCm allocates pinned host
