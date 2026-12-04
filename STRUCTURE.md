@@ -7,10 +7,10 @@ Written with Claude (AI).
 
 The seven groups follow the order of inference.  Each is one patch, `J<n>-81a-<part>-v<version>.patch`, except J2, which
 is two: `J2-81a-prefill-a-v17.patch` and `J2-81a-prefill-b-v17.patch` (J2 v17 is both).  They are applied in number order on
-rdna-boosts `v18-81a22ceb7-r403`, with J2's part b after J7: it needs J4-J7's server and state code.  FW1
-(`FW1-81a-wmma-v3.1.patch`) puts K1's and M4's GEMMs on kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma)
-and goes last.  The files in order: J1 attention v6.1, J2 prefill-a v17, J3 decode v7, J4 sampling v1, J5 speculative v3.1,
-J6 step v12.1, J7 state v3.3, J2 prefill-b v17, FW1 wmma v3.1.  A group alone is not guaranteed to build; every part has a
+rdna-boosts `v18-81a22ceb7-r415`, with J2's part b after J7: it needs J4-J7's server and state code.  FW1
+(`FW1-81a-wmma-v5.patch`) puts K1's and M4's GEMMs on kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma)
+and goes last.  The files in order: J1 attention v6.1, J2 prefill-a v17, J3 decode v7.1, J4 sampling v1, J5 speculative v3.1,
+J6 step v12.1, J7 state v3.3, J2 prefill-b v17, FW1 wmma v5.  A group alone is not guaranteed to build; every part has a
 switch.  A version with a decimal (`v4.1`) is
 a group adapted to a new base or a small follow-up to the version before; its next change drops the decimal.
 
@@ -295,7 +295,7 @@ attention (r359, opt-in) stays off while the loop or its slab is switched on: th
 
 ## FW1 K1's and M4's GEMMs from frankenstein-wmma
 
-K1 fp8's and M4's GEMMs run on two kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma) (MIT; its
+K1 fp8's and M4's GEMMs run on three kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma) (MIT; its
 README gives their origin), embedded at build time with `GGML_HIP_FRANK_WMMA_DIR` ([BUILD.md](BUILD.md#frankenstein-wmma-code-objects)).
 On by default with one gfx1201 and K1 `fp8`; without the build option nothing changes.  A matmul with a weight scale
 (llama.cpp's scaled NVFP4 weights) stays out of the SwiGLU GEMM (v3.1, on r403).
@@ -304,10 +304,22 @@ v3 (2026-12-02) is v2's patch text with frankenstein-wmma `2ed6126`'s kernels: t
 dropped a wait that keeps a load from overwriting operands an unfinished WMMA still reads, and could give occasional wrong sums
 (timing-dependent; seen on 512-row weights, the K and V projections of Qwen3.6-35B-A3B).
 
+v4 (2026-12-04): the SwiGLU GEMM prepares its own input (with the channel maxima its producer, the FFN norm, folded in) before
+it registers the channel maxima its last step writes for the down projection; before, the second registration dropped the
+first and both inputs got a separate pass of channel maxima (two per FFN).  The same bits; prefill +2.45 / +2.20 % at 8K / 32K
+(UD-Q4_K_XL).  v5 (2026-12-04): every K1 / M4 fp8 GEMM in the fragment mode runs on the kernels, and hipBLASLt is no longer
+asked which solution it would pick.  The shapes it used to keep, where hipBLASLt splits K into slices (few output tiles: on
+Qwen3.8-27B the Gated DeltaNet gate projections, 48 rows, at every prefill batch), run on a third kernel, `frank_v2_gsu.co`:
+the GEMM kernel with hipBLASLt's own split of K (from the TensileLite code it was generated from) switched on, the number of
+slices from hipBLASLt's rule, then hipBLASLt's sum of the slices.  The same bits as hipBLASLt (all 167 GEMMs checked over 20
+prompt lengths, 22 server requests word for word); prefill +0.13 % at 8K and 32K.  Without `frank_v2_gsu.co` in the build
+those shapes stay on hipBLASLt.
+
 | part | what | switch | type |
 |---|---|---|---|
-| fragment layout | the weights (converted at each prefill, as before) and the activations are written in the layout the WMMA instructions read, 512 consecutive bytes per load, so the kernel's main loop reads both straight into registers, without LDS or barriers.  Taken only for a GEMM where hipBLASLt itself would run one of the solutions the kernel reproduces, without a split of K: the same bits; the rest stays on hipBLASLt | `FRANK_KQ_BLAS_EXT_FRAG` (on) | speed |
+| fragment layout | the weights (converted at each prefill, as before) and the activations are written in the layout the WMMA instructions read, 512 consecutive bytes per load, so the kernel's main loop reads both straight into registers, without LDS or barriers.  Taken for every fp8 GEMM (v5; before, only where hipBLASLt itself would run one of the solutions the kernel reproduces, without a split of K): the same bits | `FRANK_KQ_BLAS_EXT_FRAG` (on) | speed |
 | SwiGLU in the GEMM | a SwiGLU FFN's gate and up matmuls and the GLU as one GEMM over their interleaved rows: the last step computes silu(gate) · up as ggml's GLU kernel does and folds the down projection's channel maxima, so the gate and up outputs are never written | `FRANK_KQ_BLAS_EXT_GLU` (on) | speed |
+| split K (from v5) | where hipBLASLt would split K (its rule: min(⌊K / 64 / 3⌋, ⌊CUs / output tiles⌋) slices), the split-K kernel does the same split in one launch over tiles × slices: slice g reads the K blocks g, g + slices, …, with its own loop count; then hipBLASLt's sum of the slices (0 plus each slice in order, times the B scale, times the row scales) | `FRANK_KQ_BLAS_EXT_SPLIT=0`: one pass over K instead (other bits; for measurements) | speed |
 | M4 (from v2) | M4's MXFP4 weights are converted straight into the fragment layout, its activations too, under the same rule as K1's; a SwiGLU whose gate and up are MXFP4 runs as the GEMM above, and its channel maxima give the down projection's batch maximum, so that pass over the GLU output is left out (the same scale) | as K1's | speed |
 
 Prefill +2.6 / +2.9 / +2.7 % at 8K / 32K / 110K (UD-Q4_K_XL, 2 slots; against `FRANK_KQ_BLAS_EXT_FRAG=0`), the same text;

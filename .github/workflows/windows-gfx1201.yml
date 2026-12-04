@@ -9,7 +9,7 @@ on:
     inputs:
       rdna_boosts:
         description: "llama-cpp-rdna-boosts release tag the patches are applied on"
-        default: "v18-81a22ceb7-r403"
+        default: "v18-81a22ceb7-r415"
   push:
     branches: [ci-windows]
 
@@ -19,10 +19,11 @@ permissions:
   attestations: write
 
 env:
-  RB_TAG: ${{ inputs.rdna_boosts || 'v18-81a22ceb7-r403' }}
-  FW_COMMIT: 2ed6126ba4763585bc68de501d1aad678cabb343   # frankenstein-wmma: FW1's code objects
+  RB_TAG: ${{ inputs.rdna_boosts || 'v18-81a22ceb7-r415' }}
+  FW_COMMIT: 409c9fe40b240a621de3d422920b9f4710851067   # frankenstein-wmma: FW1's code objects
   FW_SHA256_V2: af5de0cb175c106736e34eee2814d4647dfac098de0ec2a0bbbd0ba63e5b157d
   FW_SHA256_V2_GLU: e87ee543816ce2d1b12a968ff7976f8589feb3fa9decac9d8329778e02b29a91
+  FW_SHA256_V2_GSU: eba3bdfddac058fb63ffdf4ce4618d80e3857f1cdbee18fe723ea8f23feef093
   ROCM_URL: https://stable.repo.amd.com/rocm/core/tarball/therock-dist-windows-gfx120X-all-10.0.0.tar.gz
   ROCM_SHA256: 75da73c483cbc0456d9008f2079b333f4f9d3b7744705378ff8007e502ca38c5
 
@@ -53,8 +54,8 @@ jobs:
           cd llama.cpp
           bash ../rdna-boosts/scripts/apply-all.sh .
           # J2 v17 is two files: part b goes after J7 (it needs J4-J7's server and state code); FW1 last
-          for f in J1-81a-attention-v6.1 J2-81a-prefill-a-v17 J3-81a-decode-v7 J4-81a-sampling-v1 \
-                   J5-81a-speculative-v3.1 J6-81a-step-v12.1 J7-81a-state-v3.3 J2-81a-prefill-b-v17 FW1-81a-wmma-v3.1; do
+          for f in J1-81a-attention-v6.1 J2-81a-prefill-a-v17 J3-81a-decode-v7.1 J4-81a-sampling-v1 \
+                   J5-81a-speculative-v3.1 J6-81a-step-v12.1 J7-81a-state-v3.3 J2-81a-prefill-b-v17 FW1-81a-wmma-v5; do
             echo "applying $f.patch"
             git apply "../overdoing/patches/$f.patch"
           done
@@ -87,7 +88,12 @@ jobs:
               & $cl -target amdgcn-amd-amdhsa -mcpu=gfx1201 -o "fwmma\build\$($k.n).co" "fwmma\build\$($k.n).o"
               if ($LASTEXITCODE -ne 0) { throw "clang $($k.n)" }
           }
-          foreach ($c in @(@("frank_v2", $env:FW_SHA256_V2), @("frank_v2_glu", $env:FW_SHA256_V2_GLU))) {
+          python fwmma\tools\mkvar.py fwmma\build\frank_v2.s fwmma\build\frank_v2_gsu.s --gsu
+          if ($LASTEXITCODE -ne 0) { throw "mkvar.py frank_v2_gsu" }
+          & $cl -x assembler -target amdgcn-amd-amdhsa -mcode-object-version=4 -mcpu=gfx1201 -c -o fwmma\build\frank_v2_gsu.o fwmma\build\frank_v2_gsu.s
+          & $cl -target amdgcn-amd-amdhsa -mcpu=gfx1201 -o fwmma\build\frank_v2_gsu.co fwmma\build\frank_v2_gsu.o
+          if ($LASTEXITCODE -ne 0) { throw "clang frank_v2_gsu" }
+          foreach ($c in @(@("frank_v2", $env:FW_SHA256_V2), @("frank_v2_glu", $env:FW_SHA256_V2_GLU), @("frank_v2_gsu", $env:FW_SHA256_V2_GSU))) {
               $h = (Get-FileHash "fwmma\build\$($c[0]).co" -Algorithm SHA256).Hash.ToLower()
               if ($h -ne $c[1]) { throw "$($c[0]).co SHA-256 $h, expected $($c[1])" }
           }

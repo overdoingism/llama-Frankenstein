@@ -931,7 +931,7 @@ index a75001b7f..665eba3a7 100644
  int ggml_cuda_gdn_cache_cpy_try_fuse(ggml_backend_cuda_context & ctx, const ggml_cgraph * cgraph, int i);
  
 diff --git a/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu b/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
-index 3b4b38263..d344b7554 100644
+index cbdc535bc..4c5e9d9d2 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
 @@ -91,6 +91,7 @@
@@ -942,7 +942,7 @@ index 3b4b38263..d344b7554 100644
  #include "ggml.h"
  #include <algorithm>
  #include <numeric>
-@@ -3127,6 +3128,14 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+@@ -3232,6 +3233,14 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
  
      ggml_tensor * node = cgraph->nodes[i];
  
@@ -958,7 +958,7 @@ index 3b4b38263..d344b7554 100644
      if (const int n_hc_combine_mix = ggml_cuda_hc_combine_mix_try_fuse(*cuda_ctx, cgraph, i)) {
          return n_hc_combine_mix;
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 3919cc815..08aedfdd9 100644
+index b81e8fb0b..d666c2af0 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
 @@ -23,6 +23,8 @@
@@ -978,7 +978,7 @@ index 3919cc815..08aedfdd9 100644
  #include "ggml-cuda/ssm-scan.cuh"
  #include "ggml-cuda/sum.cuh"
  #include "ggml-cuda/sumrows.cuh"
-@@ -7756,6 +7759,16 @@ static bool ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
+@@ -7813,6 +7816,16 @@ static bool ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
          ggml_cuda_lf_mxfp4_mul_mat(ctx, src0, src1, dst);
          return false;   // no weight scale folded in (r400: the caller applies it)
      }
@@ -995,7 +995,7 @@ index 3919cc815..08aedfdd9 100644
  
      // MMB: bf16-WMMA dequant weight GEMM (pwilkin strix-halo port). Prefill-only: the predicate
      // requires T >= GGML_CUDA_MMB_MIN_T (default 512), so the whole decode/verify band
-@@ -8576,6 +8589,9 @@ bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct ggml_tens
+@@ -8652,6 +8665,9 @@ bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct ggml_tens
          case GGML_OP_GATED_DELTA_NET:
              ggml_cuda_op_gated_delta_net(ctx, dst);
              break;
@@ -1005,7 +1005,7 @@ index 3919cc815..08aedfdd9 100644
          case GGML_OP_DSV4_HC_COMB:
              ggml_cuda_op_dsv4_hc_comb(ctx, dst);
              break;
-@@ -8591,6 +8607,9 @@ bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct ggml_tens
+@@ -8667,6 +8683,9 @@ bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct ggml_tens
          case GGML_OP_HC_COMBINE:
              ggml_cuda_op_hc_combine(ctx, dst);
              break;
@@ -1015,7 +1015,7 @@ index 3919cc815..08aedfdd9 100644
          case GGML_OP_RWKV_WKV7:
              ggml_cuda_op_rwkv_wkv7(ctx, dst);
              break;
-@@ -10296,6 +10315,22 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
+@@ -10372,6 +10391,22 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
      const bool marks_only  = params != nullptr && params->marks_only;
      const bool allocs_only = params != nullptr && params->allocs_only;
  
@@ -1038,7 +1038,7 @@ index 3919cc815..08aedfdd9 100644
      if (!allocs_only) {
      // BF16-only mark lifetime: clear on the first optimize after a compute, or when the first split
      // of a new graph is seen (the scheduler optimizes every split of one graph before computing any
-@@ -12106,6 +12141,10 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
+@@ -12201,6 +12236,10 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
              return true;
          case GGML_OP_GATED_DELTA_NET:
              return ggml_are_same_stride(op->src[0], op->src[1]);
@@ -1049,7 +1049,7 @@ index 3919cc815..08aedfdd9 100644
          case GGML_OP_DSV4_HC_COMB:
              return op->src[0]->type == GGML_TYPE_F32 && op->src[1]->type == GGML_TYPE_F32 &&
                  op->src[2]->type == GGML_TYPE_F32 && op->type == GGML_TYPE_F32;
-@@ -12131,6 +12170,7 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
+@@ -12226,6 +12265,7 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
                  (op->src[4] == nullptr || op->src[4]->type == GGML_TYPE_F32 || op->src[4]->type == GGML_TYPE_Q8_0) &&
                  op->type == GGML_TYPE_F32;
          case GGML_OP_HC_COMBINE:
@@ -1057,7 +1057,7 @@ index 3919cc815..08aedfdd9 100644
              return op->src[0]->type == GGML_TYPE_F32 && op->src[1]->type == GGML_TYPE_F32 &&
                  op->src[2]->type == GGML_TYPE_F32 && op->type == GGML_TYPE_F32;
          case GGML_OP_FLASH_ATTN_EXT:
-@@ -13285,6 +13325,10 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
+@@ -13380,6 +13420,10 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
      if (strcmp(name, "ggml_backend_get_features") == 0) {
          return (void *)ggml_backend_cuda_get_features;
      }
@@ -2172,7 +2172,7 @@ index 000000000..6998859d3
 +void ggml_cuda_mmvk_rows_gather(const ggml_tensor * src0, const block_q8_1 * Y, int64_t stride_col_y, const int * rows,
 +                                const int * counts, int cap, int ncols, float * vals, cudaStream_t stream);
 diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
-index b44203fcb..def2f0fbf 100644
+index b5e928cbc..6a5383b7a 100644
 --- a/ggml/src/ggml-cuda/mmvq.cu
 +++ b/ggml/src/ggml-cuda/mmvq.cu
 @@ -3,6 +3,7 @@
@@ -2183,7 +2183,7 @@ index b44203fcb..def2f0fbf 100644
  #include "moe-expert-cache.h"   // Phase 1b: moe_cache_enabled/moe_cache_get_cold (the UVA cold seam)
  #include "quantize.cuh"
  #include "unary.cuh"
-@@ -2155,7 +2156,9 @@ static __device__ __forceinline__ float ssm_op_sigmoid(float x) {
+@@ -2160,7 +2161,9 @@ static __device__ __forceinline__ float ssm_op_sigmoid(float x) {
  // Grid: (nrows, 1), block: (warp_size, nwarps), nwarps per row. Each workgroup
  // computes one row of both outputs for all ncols tokens; each token keeps the
  // single-token accumulation order, so the verify band matches decode bit for bit.
@@ -2194,7 +2194,7 @@ index b44203fcb..def2f0fbf 100644
  static __global__ void ssm_gate_beta_fused_q8_0(
          const void * vx_alpha, const void * vx_beta, const block_q8_1 * y,
          const float * dt, const float * ssm_a,
-@@ -2175,7 +2178,7 @@ static __global__ void ssm_gate_beta_fused_q8_0(
+@@ -2180,7 +2183,7 @@ static __global__ void ssm_gate_beta_fused_q8_0(
      float sum_alpha[ncols] = { 0.0f };
      float sum_beta[ncols]  = { 0.0f };
      const int blocks_per_iter = vdr * nwarps*warp_size / qi;
@@ -2203,7 +2203,7 @@ index b44203fcb..def2f0fbf 100644
          const int kby = kbx; // qk == QK8_1
          const int kqs = vdr * (tid % (qi/vdr));
  #pragma unroll
-@@ -2183,6 +2186,17 @@ static __global__ void ssm_gate_beta_fused_q8_0(
+@@ -2188,6 +2191,17 @@ static __global__ void ssm_gate_beta_fused_q8_0(
              sum_alpha[j] += vec_dot_q8_0_q8_1(w_alpha, &y[j*stride_col_y + kby], kbx, kqs);
              sum_beta[j]  += vec_dot_q8_0_q8_1(w_beta,  &y[j*stride_col_y + kby], kbx, kqs);
          }
@@ -2221,7 +2221,7 @@ index b44203fcb..def2f0fbf 100644
      }
  
      // cross-warp reduction, same order as mul_mat_vec_q
-@@ -2217,6 +2231,27 @@ static __global__ void ssm_gate_beta_fused_q8_0(
+@@ -2222,6 +2236,27 @@ static __global__ void ssm_gate_beta_fused_q8_0(
      GGML_UNUSED(nrows);
  }
  
@@ -2249,7 +2249,7 @@ index b44203fcb..def2f0fbf 100644
  void ggml_cuda_op_ssm_gate_beta(
          ggml_backend_cuda_context & ctx,
          const ggml_tensor * src0_alpha, const ggml_tensor * src0_beta, const ggml_tensor * src1,
-@@ -2280,12 +2315,25 @@ void ggml_cuda_op_ssm_gate_beta(
+@@ -2285,12 +2320,25 @@ void ggml_cuda_op_ssm_gate_beta(
      const dim3 block_dims(32, nwarps);
      const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(block_nums, block_dims, 0, stream);
      const int stride_col_y = ne10_padded / QK8_1;
@@ -2275,7 +2275,7 @@ index b44203fcb..def2f0fbf 100644
      };
      const auto launch_nw = [&](auto nwarps_c) {
          switch (ncols) {
-@@ -3514,6 +3562,12 @@ bool ggml_cuda_should_fuse_mul_mat_vec_q(const ggml_tensor * tensor, const bool
+@@ -3523,6 +3571,12 @@ bool ggml_cuda_should_fuse_mul_mat_vec_q(const ggml_tensor * tensor, const bool
      bool use_mul_mat_vec_q = ggml_cuda_should_use_mmvq(src0->type, cc, src1->ne[1]) && !bad_padding_clear &&
                               src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32;
  
@@ -2289,10 +2289,10 @@ index b44203fcb..def2f0fbf 100644
      if (cc < GGML_CUDA_CC_VOLTA) {
          return false;
 diff --git a/ggml/src/ggml-cuda/norm.cu b/ggml/src/ggml-cuda/norm.cu
-index 0f02c4024..05af3cdc5 100644
+index 90f59e7bd..1750dae8d 100644
 --- a/ggml/src/ggml-cuda/norm.cu
 +++ b/ggml/src/ggml-cuda/norm.cu
-@@ -1298,6 +1298,14 @@ void ggml_cuda_op_group_norm(ggml_backend_cuda_context & ctx, ggml_tensor * dst)
+@@ -1339,6 +1339,14 @@ void ggml_cuda_op_group_norm(ggml_backend_cuda_context & ctx, ggml_tensor * dst)
      group_norm_f32_cuda(src0_d, dst_d, num_groups * src0->ne[3], eps, group_size, ggml_nelements(src0), stream);
  }
  
@@ -2307,7 +2307,7 @@ index 0f02c4024..05af3cdc5 100644
  // rms norm (with optional per-element weight) that also quantizes the output
  // row to Q8_1 blocks for the mmvq quantize cache. Warp 0 quantizes the row
  // after the norm; the blocks are packed with the padded row pitch
-@@ -1309,7 +1317,7 @@ static __global__ void rms_norm_q8_1_f32(
+@@ -1350,7 +1358,7 @@ static __global__ void rms_norm_q8_1_f32(
          const float * x, float * dst, block_q8_1 * y, const float * mul,
          const int ncols, const int64_t stride_row, const int64_t stride_channel, const int64_t stride_sample,
          const int64_t mul_stride_row, const int ncols_padded, const float eps,
@@ -2316,7 +2316,7 @@ index 0f02c4024..05af3cdc5 100644
      const int nrows     = gridDim.x;
      const int nchannels = gridDim.y;
      const int row       = blockIdx.x;
-@@ -1324,8 +1332,36 @@ static __global__ void rms_norm_q8_1_f32(
+@@ -1365,8 +1373,36 @@ static __global__ void rms_norm_q8_1_f32(
          mul += row*mul_stride_row;
      }
  
@@ -2354,7 +2354,7 @@ index 0f02c4024..05af3cdc5 100644
          // contiguous rows: xa, xb and the sum x share the row offset
          const int64_t off = sample*stride_sample + channel*stride_channel + row*stride_row;
          float * xs = (float *) x;
-@@ -1353,11 +1389,11 @@ static __global__ void rms_norm_q8_1_f32(
+@@ -1394,11 +1430,11 @@ static __global__ void rms_norm_q8_1_f32(
      // matches the standalone quantize kernel bit for bit.
      // has_add with y == nullptr: the quantize cache is already filled, only dst is written.
      const bool quantize = !has_add || y != nullptr;
@@ -2369,7 +2369,7 @@ index 0f02c4024..05af3cdc5 100644
          }
          const int ib = col / QK8_1;
          const int lane = col % QK8_1;
-@@ -1371,6 +1407,25 @@ static __global__ void rms_norm_q8_1_f32(
+@@ -1412,6 +1448,25 @@ static __global__ void rms_norm_q8_1_f32(
          if (lane == 0) {
              y[ib].ds = make_half2(d, sum);
          }
@@ -2395,7 +2395,7 @@ index 0f02c4024..05af3cdc5 100644
      }
  }
  
-@@ -1383,11 +1438,11 @@ static void rms_norm_q8_1_cuda(
+@@ -1424,11 +1479,11 @@ static void rms_norm_q8_1_cuda(
      if (ncols < 1024) {
          const dim3 block_dims(256, 1, 1);
          const ggml_cuda_kernel_launch_params launch_params = {blocks_num, block_dims, block_dims.x > WARP_SIZE ? 32 * sizeof(float): 0, stream};
@@ -2409,7 +2409,7 @@ index 0f02c4024..05af3cdc5 100644
      }
  }
  
-@@ -1427,7 +1482,7 @@ bool ggml_cuda_op_add_rms_norm_q8_1(ggml_backend_cuda_context & ctx, ggml_tensor
+@@ -1468,7 +1523,7 @@ bool ggml_cuda_op_add_rms_norm_q8_1(ggml_backend_cuda_context & ctx, ggml_tensor
          const ggml_cuda_kernel_launch_params launch_params = {blocks_num, block_dims, BS > WARP_SIZE ? 32 * sizeof(float) : 0, ctx.stream()};
          ggml_cuda_kernel_launch(rms_norm_q8_1_f32<BS, true>, launch_params, (const float *) add_node->data, (float *) dst->data,
              found ? nullptr : (block_q8_1 *) q8_1, (const float *) weight->data, ncols, s01, (int64_t) 0, (int64_t) 0,
@@ -2790,7 +2790,7 @@ index 0aca73310..1bbacaf94 100644
  };
  
 diff --git a/src/llama-memory-recurrent.cpp b/src/llama-memory-recurrent.cpp
-index c0283f3d1..cd521b189 100644
+index 68dbe339d..4e4167b9a 100644
 --- a/src/llama-memory-recurrent.cpp
 +++ b/src/llama-memory-recurrent.cpp
 @@ -1,5 +1,6 @@
@@ -2923,7 +2923,7 @@ index c0283f3d1..cd521b189 100644
      }
  
      head = 0;
-@@ -259,7 +323,11 @@ bool llama_memory_recurrent::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos
+@@ -270,7 +334,11 @@ bool llama_memory_recurrent::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos
                  const llama_pos rollback = cell.pos - (p0 - 1);
                  // pending rollback is single-use
                  const bool pending = rs_idx[seq_id] != 0;
@@ -2936,7 +2936,7 @@ index c0283f3d1..cd521b189 100644
                      if (rs_replay) {
                          // the next ubatch replays only the kept pending tokens
                          cell.rs_pend -= rollback;
-@@ -301,6 +369,7 @@ bool llama_memory_recurrent::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos
+@@ -312,6 +380,7 @@ bool llama_memory_recurrent::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos
                  }
                  cells[i].pos = -1;
                  cells[i].src = -1;
@@ -2944,7 +2944,7 @@ index c0283f3d1..cd521b189 100644
                  if (new_head == size) {
                      new_head = i;
                  }
-@@ -341,6 +410,7 @@ void llama_memory_recurrent::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id
+@@ -352,6 +421,7 @@ void llama_memory_recurrent::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id
              if (cell_dst.seq_id.empty()) {
                  cell_dst.pos = -1;
                  cell_dst.src = -1;
@@ -2952,7 +2952,7 @@ index c0283f3d1..cd521b189 100644
                  used -= 1;
              }
          }
-@@ -368,6 +438,7 @@ void llama_memory_recurrent::seq_keep(llama_seq_id seq_id) {
+@@ -379,6 +449,7 @@ void llama_memory_recurrent::seq_keep(llama_seq_id seq_id) {
  
              cells[i].pos = -1;
              cells[i].src = -1;
@@ -2960,7 +2960,7 @@ index c0283f3d1..cd521b189 100644
              cells[i].seq_id.clear();
  
              if (new_head == size){
-@@ -607,6 +678,12 @@ bool llama_memory_recurrent::find_slot(const llama_ubatch & ubatch) {
+@@ -618,6 +689,12 @@ bool llama_memory_recurrent::find_slot(const llama_ubatch & ubatch) {
      const uint32_t n_seq_tokens = ubatch.n_seq_tokens;
      const uint32_t n_seqs       = ubatch.n_seqs;
  
@@ -2973,7 +2973,7 @@ index c0283f3d1..cd521b189 100644
      // if we have enough unused cells before the current head ->
      //   better to start searching from the beginning of the cache, hoping to fill it
      if (head > used + 2*n_seqs) {
-@@ -648,6 +725,7 @@ bool llama_memory_recurrent::find_slot(const llama_ubatch & ubatch) {
+@@ -659,6 +736,7 @@ bool llama_memory_recurrent::find_slot(const llama_ubatch & ubatch) {
                      if (cell.seq_id.empty()) {
                          cell.pos = -1;
                          cell.src = -1;
@@ -2981,7 +2981,7 @@ index c0283f3d1..cd521b189 100644
                          used -= 1;
                      }
                  }
-@@ -707,6 +785,11 @@ bool llama_memory_recurrent::find_slot(const llama_ubatch & ubatch) {
+@@ -718,6 +796,11 @@ bool llama_memory_recurrent::find_slot(const llama_ubatch & ubatch) {
                  empty_cell.pos = orig_cell.pos;
                  empty_cell.src = orig_cell.src;
                  empty_cell.rs_pend = orig_cell.rs_pend;
@@ -2993,14 +2993,17 @@ index c0283f3d1..cd521b189 100644
                  orig_cell.seq_id.erase(seq_id);
                  empty_cell.seq_id.insert(seq_id); // will be overwritten
                  GGML_ASSERT(!orig_cell.is_empty()); // has at least one remaining seq_id
-@@ -746,9 +829,14 @@ bool llama_memory_recurrent::find_slot(const llama_ubatch & ubatch) {
-             // -- the swap above does that.  Upstream #31669 adds the complementary half: with replay the
-             // pending columns travel with the state, but without it only the final state is copied, so
-             // the cell moved out must not be rolled back into.
--            if (!rs_replay) {
+@@ -763,12 +846,17 @@ bool llama_memory_recurrent::find_slot(const llama_ubatch & ubatch) {
+             // (TODO #415), and llama-server's speculative rollback of a short draft aborted
+             // (common_context_seq_rm) when several slots shared a batch that split into ubatches.
+             // LLAMA_RS_MOVED_OUT_ROLLBACK=0 restores upstream's rule.
+-            if (!rs_replay && !rs_moved_out_rollback()) {
 +            // (anchored: the start state, the factors and the conv planes travel with the cell, so it keeps its bound)
-+            if (!rs_replay && !anchor) {
++            if (!rs_replay && !anchor && !rs_moved_out_rollback()) {
                  src_cell.rs_max = 0;
+             } else if (!rs_replay && src_cell.rs_max > 0 && rs_rollback_debug()) {
+                 LLAMA_LOG_WARN("%s: RSMOVE cell %d -> %d keeps rollback bound %u (seq %d)\n", __func__, dst_id, src_id,
+                                src_cell.rs_max, src_cell.seq_id.empty() ? -1 : *src_cell.seq_id.begin());
              }
 +            std::swap(dst_cell.fpar, src_cell.fpar);
 +            std::swap(dst_cell.fpar_prev, src_cell.fpar_prev);
@@ -3009,7 +3012,7 @@ index c0283f3d1..cd521b189 100644
  
              // swap tails
              for (uint32_t j = 0; j < size; ++j) {
-@@ -785,6 +873,11 @@ bool llama_memory_recurrent::find_slot(const llama_ubatch & ubatch) {
+@@ -805,6 +893,11 @@ bool llama_memory_recurrent::find_slot(const llama_ubatch & ubatch) {
              cell.rs_rep  = cell.src >= 0 ? cell.rs_pend : 0;
              cell.rs_pend = cell.rs_max > 0 ? n_seq_tokens : 0;
          }
@@ -3021,7 +3024,7 @@ index c0283f3d1..cd521b189 100644
          cell.seq_id.clear();
          for (int32_t j = 0; j < ubatch.n_seq_id[i]; ++j) {
              const llama_seq_id seq_id = ubatch.seq_id[i][j];
-@@ -793,6 +886,22 @@ bool llama_memory_recurrent::find_slot(const llama_ubatch & ubatch) {
+@@ -813,6 +906,22 @@ bool llama_memory_recurrent::find_slot(const llama_ubatch & ubatch) {
          }
      }
  
@@ -3044,7 +3047,7 @@ index c0283f3d1..cd521b189 100644
      // Find first cell without src refs, to use as the zero-ed state
      {
          // TODO: bake-in src refcounts in the cell metadata
-@@ -903,6 +1012,13 @@ size_t llama_memory_recurrent::size_p_bytes() const {
+@@ -923,6 +1032,13 @@ size_t llama_memory_recurrent::size_p_bytes() const {
  void llama_memory_recurrent::state_write(llama_io_write_i & io, llama_seq_id seq_id, llama_state_seq_flags flags) const {
      GGML_UNUSED(flags);
  
@@ -3058,7 +3061,7 @@ index c0283f3d1..cd521b189 100644
      std::vector<std::pair<uint32_t, uint32_t>> cell_ranges; // ranges, from inclusive, to exclusive
      std::vector<std::pair<uint32_t, uint32_t>> cell_ranges_data; // logical source row ranges
      uint32_t cell_count = 0;
-@@ -917,7 +1033,7 @@ void llama_memory_recurrent::state_write(llama_io_write_i & io, llama_seq_id seq
+@@ -937,7 +1053,7 @@ void llama_memory_recurrent::state_write(llama_io_write_i & io, llama_seq_id seq
              ++cell_count;
              uint32_t rs_idx_cur = 0;
  
@@ -3067,7 +3070,7 @@ index c0283f3d1..cd521b189 100644
                  if (seq_id != -1) {
                      GGML_ASSERT(seq_id >= 0 && (size_t) seq_id < rs_idx.size());
                      rs_idx_cur = rs_idx[seq_id];
-@@ -1257,6 +1373,8 @@ bool llama_memory_recurrent::state_read_meta(llama_io_read_i & io, uint32_t cell
+@@ -1277,6 +1393,8 @@ bool llama_memory_recurrent::state_read_meta(llama_io_read_i & io, uint32_t cell
          uint32_t cell_id = head + i;
          // make sure the recurrent states will keep their restored state
          cells[cell_id].src = cell_id;
@@ -3076,7 +3079,7 @@ index c0283f3d1..cd521b189 100644
      }
  
      return true;
-@@ -1454,6 +1572,153 @@ void llama_memory_recurrent::state_clear(llama_seq_id seq_id, uint32_t cell_head
+@@ -1474,6 +1592,153 @@ void llama_memory_recurrent::state_clear(llama_seq_id seq_id, uint32_t cell_head
      }
  }
  
@@ -3230,7 +3233,7 @@ index c0283f3d1..cd521b189 100644
  //
  // llama_memory_recurrent_context
  //
-@@ -1602,3 +1867,31 @@ int32_t llama_memory_recurrent_context::s_copy(int i) const {
+@@ -1622,3 +1887,31 @@ int32_t llama_memory_recurrent_context::s_copy(int i) const {
      }
      return (int32_t)(idx * mem->size) + src0;
  }

@@ -939,7 +939,7 @@ SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------------------------
 16. frankenstein-wmma
-   Covers:  the two GEMM kernels embedded in ggml-hip.dll (FW1)
+   Covers:  the three GEMM kernels embedded in ggml-hip.dll (FW1)
    License: MIT
    Source:  github.com/overdoingism/frankenstein-wmma LICENSE
 ----------------------------------------------------------------------------------------------------------------------

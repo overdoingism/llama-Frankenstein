@@ -11,7 +11,7 @@ index 920bad889..5f85c9a9a 100644
      subproc.cpp
      subproc.h
 diff --git a/common/common.cpp b/common/common.cpp
-index 9a03bcc44..dbb13bb0e 100644
+index 93be9f0b4..ce26c536c 100644
 --- a/common/common.cpp
 +++ b/common/common.cpp
 @@ -16,6 +16,7 @@
@@ -39,7 +39,7 @@ index 9a03bcc44..dbb13bb0e 100644
  }
  
  void common_params_print_info(const common_params & params, bool print_devices) {
-@@ -2994,6 +2998,64 @@ void common_prompt_checkpoint::update_pos(
+@@ -2991,6 +2995,64 @@ void common_prompt_checkpoint::update_pos(
      this->pos_max  = pos_max;
  }
  
@@ -104,7 +104,7 @@ index 9a03bcc44..dbb13bb0e 100644
  void common_prompt_checkpoint::update_tgt(
          llama_context * ctx,
          llama_seq_id seq_id,
-@@ -3004,7 +3066,13 @@ void common_prompt_checkpoint::update_tgt(
+@@ -3001,7 +3063,13 @@ void common_prompt_checkpoint::update_tgt(
  
      const size_t ckpt_size = llama_state_seq_get_size_ext(ctx, seq_id, flags);
  
@@ -119,7 +119,7 @@ index 9a03bcc44..dbb13bb0e 100644
  
      const size_t n = llama_state_seq_get_data_ext(ctx, data_tgt.data(), ckpt_size, seq_id, flags);
      if (n != ckpt_size) {
-@@ -3022,7 +3090,13 @@ void common_prompt_checkpoint::update_dft(
+@@ -3019,7 +3087,13 @@ void common_prompt_checkpoint::update_dft(
  
      const size_t ckpt_size = llama_state_seq_get_size_ext(ctx, seq_id, flags);
  
@@ -134,7 +134,7 @@ index 9a03bcc44..dbb13bb0e 100644
  
      const size_t n = llama_state_seq_get_data_ext(ctx, data_dft.data(), ckpt_size, seq_id, flags);
      if (n != ckpt_size) {
-@@ -3042,7 +3116,8 @@ bool common_prompt_checkpoint::load_tgt(
+@@ -3039,7 +3113,8 @@ bool common_prompt_checkpoint::load_tgt(
          return true;
      }
  
@@ -144,7 +144,7 @@ index 9a03bcc44..dbb13bb0e 100644
      return n == data_tgt.size();
  }
  
-@@ -3058,7 +3133,8 @@ bool common_prompt_checkpoint::load_dft(
+@@ -3055,7 +3130,8 @@ bool common_prompt_checkpoint::load_dft(
          return true;
      }
  
@@ -155,10 +155,10 @@ index 9a03bcc44..dbb13bb0e 100644
  }
  
 diff --git a/common/common.h b/common/common.h
-index 60d2e3de7..256b621e8 100644
+index bfe23ab06..39d01f6e2 100644
 --- a/common/common.h
 +++ b/common/common.h
-@@ -938,6 +938,8 @@ struct common_params {
+@@ -955,6 +955,8 @@ struct common_params {
  // call once at the start of a program if it uses libcommon
  // initializes the logging system and prints info about the build
  void common_init();
@@ -167,7 +167,7 @@ index 60d2e3de7..256b621e8 100644
  
  void common_params_print_info(const common_params & params, bool print_devices = true);
  std::string common_params_get_system_info(const common_params & params);
-@@ -1502,6 +1504,29 @@ enum ggml_opt_optimizer_type common_opt_get_optimizer(const char *);
+@@ -1519,6 +1521,29 @@ enum ggml_opt_optimizer_type common_opt_get_optimizer(const char *);
  //
  
  // leave default-inserted elements uninitialized; callers must fill them before use
@@ -197,7 +197,7 @@ index 60d2e3de7..256b621e8 100644
  template <typename T>
  struct common_no_init_allocator : std::allocator<T> {
      template <typename U> struct rebind { using other = common_no_init_allocator<U>; };
-@@ -1510,11 +1535,26 @@ struct common_no_init_allocator : std::allocator<T> {
+@@ -1527,11 +1552,26 @@ struct common_no_init_allocator : std::allocator<T> {
      template <typename U> common_no_init_allocator(const common_no_init_allocator<U> &) {}
  
      template <typename U> void construct(U * p) { ::new ((void *) p) U; }
@@ -1248,10 +1248,10 @@ index f44fc4f0c..4f9ba5f18 100644
  
      //
 diff --git a/src/llama-memory-recurrent.cpp b/src/llama-memory-recurrent.cpp
-index 9df279598..84b9f66a5 100644
+index c64f9544a..383272d0e 100644
 --- a/src/llama-memory-recurrent.cpp
 +++ b/src/llama-memory-recurrent.cpp
-@@ -1007,6 +1007,24 @@ size_t llama_memory_recurrent::size_p_bytes() const {
+@@ -1027,6 +1027,24 @@ size_t llama_memory_recurrent::size_p_bytes() const {
      return size_p_bytes;
  }
  

@@ -3,6 +3,36 @@
 Every update of this repository, newest first.  The short table is in the [README](README.md#history).  Written with
 Claude (AI).
 
+## 2026-12-04: rdna-boosts r415, J3 v7.1, FW1 v4 and v5
+
+Version `2026120411`.  On rdna-boosts `v18-81a22ceb7-r415` (the same llama.cpp `81a22ceb7` as r403): J1 v6.1, J2 v17, J3 v7.1,
+J4 v1, J5 v3.1, J6 v12.1, J7 v3.3, FW1 v5, with frankenstein-wmma `409c9fe`.
+
+- r404-r415 are twelve releases; most changes are for other hardware, MoE and other models (RDNA3's Q5_K fallback, the MoE
+  expert gather on Windows, DFlash's `target_layers` read from the loaded draft model, device numbering with several per-arch
+  libraries, gemma4 decode fusions, grid-stall padding on by default only on RDNA4, NVFP4 scales in the MMVQ epilogue).  r412
+  takes the fix for the rollback bound of a cell moved out of a batch
+  ([stew675/llama-cpp-rdna-boosts#414](https://github.com/stew675/llama-cpp-rdna-boosts/pull/414); `LLAMA_RS_MOVED_OUT_ROLLBACK`,
+  on by default), so stock r415 no longer stops llama-server with 4 slots as r403 could.
+- J3 v7.1: r412's condition and J3's anchors meet in `find_slot`.  With the anchors (the default) nothing changes; with them
+  off, r412's rule applies.  The other groups apply with the same changed lines as on r403.
+- FW1 v4: the SwiGLU GEMM prepares its own input before it registers the channel maxima its last step writes for the down
+  projection.  Before, the second registration dropped the first, and each FFN ran two extra passes of channel maxima.  The
+  same bits; prefill +2.45 % at 8K and +2.20 % at 32K (UD-Q4_K_XL).
+- FW1 v5: every K1 / M4 fp8 GEMM in the fragment mode runs on frankenstein-wmma's kernels, and hipBLASLt is no longer asked
+  which solution it would pick.  The shapes it used to keep are those where hipBLASLt splits K into slices (few output tiles:
+  on Qwen3.8-27B the Gated DeltaNet gate projections, 48 rows, at every prefill batch).  They now run on a third code object,
+  `frank_v2_gsu.co`: the GEMM kernel with the split of K that its TensileLite origin already had switched on, the number of
+  slices from hipBLASLt's own rule, one launch, then hipBLASLt's sum of the slices.  The same bits as hipBLASLt: all 167
+  GEMMs compared over 20 prompt lengths (`FRANK_KQ_BLAS_EXT_CHECK=2`), and frankenstein-wmma's new `test/gsucheck.cpp` against
+  hipBLASLt for 2 to 10 slices.  Prefill +0.13 % at 8K and 32K.  Without `frank_v2_gsu.co` in the build those shapes stay
+  on hipBLASLt.  [BUILD.md](BUILD.md#frankenstein-wmma-code-objects) now makes three code objects.
+
+On r415 these groups gave the same text as version `2026120302` (r403) for 22 server requests (UD-Q4_K_XL, 2 slots, the
+GPU-resident loop), before and after FW1 v4 and v5; at 48K (zh / en) the same tokens and top-10 log-probs as on r403.  With 4
+slots and 16 requests (UD-Q4_K_XL and Qwen3.6-35B-A3B, one at a time and concurrent): no errors, the same text in the
+sequential rounds.  The README's [Performance](README.md#performance) was not measured again.
+
 ## 2026-12-03: the n-gram cap of 30 in the README
 
 Documentation only; the version stays `2026120302`.  The README's option table now gives `--spec-ngram-mod-n-max 30`

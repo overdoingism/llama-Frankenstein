@@ -1,6 +1,6 @@
 # Llama-Frankenstein
 
-**Latest: 2026120302**
+**Latest: 2026120411**
 
 Patches for [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) on AMD RDNA4 (gfx1201, Radeon AI PRO
 R9700).  They sew techniques from published papers onto llama.cpp and rdna-boosts, a body sewn together from the parts of
@@ -12,9 +12,9 @@ trees and where to get each: [BUILD.md](BUILD.md).
 
 | | version |
 |---|---|
-| Llama-Frankenstein (these patches) | `2026120302` |
+| Llama-Frankenstein (these patches) | `2026120411` |
 | llama.cpp | master `81a22ceb7` (build `b12866`) |
-| llama-cpp-rdna-boosts | `v18-81a22ceb7-r403` |
+| llama-cpp-rdna-boosts | `v18-81a22ceb7-r415` |
 | ROCm | 10.0.0 (AMD's TheRock packages; the libraries loaded at run time come from it too) |
 | HIP compiler | the clang ROCm 10.0.0 ships: AMD clang 23.0.0git (ROCm llvm-project `8f497e0992fb`) |
 
@@ -22,7 +22,7 @@ trees and where to get each: [BUILD.md](BUILD.md).
 |---|---|---|
 | [llama.cpp / ggml](https://github.com/ggml-org/llama.cpp) | MIT | the engine; the WMMA tile helpers (`mma.cuh`) of J2's own Gated DeltaNet kernel and own f16 GEMM; the K-quant and IQ4_XS block dot products (`vecdotq.cuh`) J3's mmvk calls |
 | [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) | MIT | the RDNA4 base these patches apply to; its decode-attention band, KQ block table and the table's reuse across layers (J1), the GLU in place (J2), grid-stall padding (J3), graphs of up to 16 tokens (J6) |
-| [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma) | MIT | FW1's two fp8 GEMM kernels for K1 and M4 (code objects made from that repository and embedded at build time) |
+| [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma) | MIT | FW1's fp8 GEMM kernels for K1 and M4: the GEMM, the SwiGLU GEMM and the split-K GEMM (code objects made from that repository and embedded at build time) |
 
 The papers each part follows, and thanks: [STRUCTURE.md](STRUCTURE.md).  Patches only; MIT.  Written with Claude (AI).
 
@@ -42,7 +42,7 @@ order: J1, J2 part a, J3, J4, J5, J6, J7, J2 part b, FW1.
 | J5 | speculative decoding | the draft width from the acceptance, drafts of one length for slots verifying together, n-gram drafts from the prompt, an opt-in lenience for sampled drafts | speed, speed/trade-off, sampling |
 | J6 | step issue | the speculative loop on the GPU: sampling, draft acceptance and the next step's input on the device, two sequences in one step, each step checked by the host; the cells it writes keep their M-RoPE positions, so the next prompt keeps the derived mask | speed, guard |
 | J7 | state between requests | prompt cache and context checkpoints in pinned memory, saved in the background, cut on the batch grid | speed |
-| FW1 | prefill (K1's and M4's GEMMs) | K1's and M4's fp8 GEMMs on frankenstein-wmma's kernels, their operands written in the WMMA fragment layout (no LDS in the main loop); a SwiGLU's gate and up matmuls and the GLU as one GEMM.  Bit-identical to hipBLASLt; on by default with one gfx1201 when built with `GGML_HIP_FRANK_WMMA_DIR` | speed |
+| FW1 | prefill (K1's and M4's GEMMs) | K1's and M4's fp8 GEMMs on frankenstein-wmma's kernels, all of them (hipBLASLt is not asked), their operands written in the WMMA fragment layout (no LDS in the main loop); where hipBLASLt would split K, its split-K kernel does the same split in one launch; a SwiGLU's gate and up matmuls and the GLU as one GEMM.  Bit-identical to hipBLASLt; on by default with one gfx1201 when built with `GGML_HIP_FRANK_WMMA_DIR` | speed |
 
 What each group contains, its switches, sources and references, and the lossy parts with their KLD:
 [STRUCTURE.md](STRUCTURE.md).
@@ -67,7 +67,7 @@ again since.
 | date | update |
 |---|---|
 | 2026&#8209;11&#8209;30 | [A fresh start](HISTORY.md#2026-11-30-a-fresh-start), version `2026113013`: J1-J7 and FW1 on `v18-919794500-r382` |
-| 2026&#8209;12&#8209;03 | Latest minor update: [the n-gram cap of 30 in the README](HISTORY.md#2026-12-03-the-n-gram-cap-of-30-in-the-readme), after [rdna-boosts r403, J2 v17 and J3 v7](HISTORY.md#2026-12-03-rdna-boosts-r403-j2-v17-and-j3-v7), version `2026120302` |
+| 2026&#8209;12&#8209;04 | Latest minor update: [rdna-boosts r415, J3 v7.1, FW1 v4 and v5](HISTORY.md#2026-12-04-rdna-boosts-r415-j3-v71-fw1-v4-and-v5), version `2026120411` |
 
 The version is the date and hour (24-hour, UTC+8) of the commit that last changed the patches or the build guide, with
 `.2` and so on for another such release in the same hour; an update of the other documents keeps it.  Every update in
@@ -84,9 +84,9 @@ here.
 | what | pinned at |
 |---|---|
 | llama.cpp | commit `81a22ceb7bf3026860664cc08d8918849c7ad65d` (master, build `b12866`) |
-| llama-cpp-rdna-boosts | release `v18-81a22ceb7-r403`, commit `be4244d9de9c882f2ab1c3e8bd10aa337b4a984c`, applied with its own `scripts/apply-all.sh`; the same commit is the tag `pin/v18-81a22ceb7-r403` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), kept in case the original goes away |
+| llama-cpp-rdna-boosts | release `v18-81a22ceb7-r415`, commit `a343d809552b9974049abce7fe67682dd7b760dc`, applied with its own `scripts/apply-all.sh`; the same commit is the tag `pin/v18-81a22ceb7-r415` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), kept in case the original goes away |
 | this repository | the nine patch files in [`patches/`](patches), all of them, in the order J1, J2 part a, J3 to J7, J2 part b, FW1 |
-| frankenstein-wmma | commit `2ed6126ba4763585bc68de501d1aad678cabb343`: the code objects `frank_v2.co` and `frank_v2_glu.co`, embedded with `GGML_HIP_FRANK_WMMA_DIR` |
+| frankenstein-wmma | commit `409c9fe40b240a621de3d422920b9f4710851067`: the code objects `frank_v2.co`, `frank_v2_glu.co` and `frank_v2_gsu.co`, embedded with `GGML_HIP_FRANK_WMMA_DIR` |
 | ROCm | 10.0.0 with hipBLASLt, the HIP code compiled for gfx1201 |
 
 The method, the principles, a tree hash to check after each stage and the pitfalls, for Linux and Windows:

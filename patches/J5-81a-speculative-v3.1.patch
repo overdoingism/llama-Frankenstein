@@ -18,7 +18,7 @@ index 52b8d855e..cd420a517 100644
      ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}));
      add_opt(common_arg(
 diff --git a/common/common.h b/common/common.h
-index 4d41fa362..93bd33840 100644
+index 9f1a4831a..7c0b05296 100644
 --- a/common/common.h
 +++ b/common/common.h
 @@ -305,6 +305,12 @@ struct common_params_sampling {

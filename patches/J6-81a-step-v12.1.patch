@@ -11,10 +11,10 @@ index e71880dbb..920bad889 100644
      subproc.cpp
      subproc.h
 diff --git a/common/common.cpp b/common/common.cpp
-index b7d01703e..9a03bcc44 100644
+index fff4e6926..93be9f0b4 100644
 --- a/common/common.cpp
 +++ b/common/common.cpp
-@@ -2270,6 +2270,13 @@ struct llama_context_params common_context_params_to_llama(const common_params &
+@@ -2267,6 +2267,13 @@ struct llama_context_params common_context_params_to_llama(const common_params &
      cparams.n_ctx             = params.n_ctx;
      cparams.n_seq_max         = params.n_parallel;
      cparams.n_rs_seq          = params.speculative.need_n_rs_seq();
@@ -29,7 +29,7 @@ index b7d01703e..9a03bcc44 100644
      // verify batch with more tokens than this cannot be rolled back into
      cparams.n_rs_batch        = std::max(1, common_speculative_n_max(&params.speculative) + 1);
 diff --git a/common/common.h b/common/common.h
-index 93bd33840..60d2e3de7 100644
+index 7c0b05296..bfe23ab06 100644
 --- a/common/common.h
 +++ b/common/common.h
 @@ -77,7 +77,14 @@ struct common_cpu_params {
@@ -2794,10 +2794,10 @@ index 000000000..5c2353393
 +}
 +#endif
 diff --git a/ggml/src/ggml-cuda/common.cuh b/ggml/src/ggml-cuda/common.cuh
-index 4d888e753..fa6cd20d9 100644
+index 9e5aa7f16..2e3729e55 100644
 --- a/ggml/src/ggml-cuda/common.cuh
 +++ b/ggml/src/ggml-cuda/common.cuh
-@@ -1871,6 +1871,8 @@ struct ggml_backend_cuda_context {
+@@ -1893,6 +1893,8 @@ struct ggml_backend_cuda_context {
      int                          splice_pin_idx = 0;
  
      cudaStream_t streams[GGML_CUDA_MAX_DEVICES][GGML_CUDA_MAX_STREAMS] = {};
@@ -2807,7 +2807,7 @@ index 4d888e753..fa6cd20d9 100644
      void * cublas_workspaces[GGML_CUDA_MAX_DEVICES][GGML_CUDA_MAX_STREAMS] = {};
      size_t cublas_workspace_sizes[GGML_CUDA_MAX_DEVICES] = {};
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 08aedfdd9..1f6def503 100644
+index d666c2af0..e2b74c64d 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
 @@ -98,6 +98,7 @@
@@ -2818,7 +2818,7 @@ index 08aedfdd9..1f6def503 100644
  #include "ggml.h"
  
  #include <algorithm>
-@@ -2067,6 +2068,9 @@ struct ggml_backend_cuda_buffer_context {
+@@ -2110,6 +2111,9 @@ struct ggml_backend_cuda_buffer_context {
          size_t   dev_bytes;  // the unit-aligned VRAM watermark inside one stream of this tensor
      };
      std::vector<vmm_tens>  vmm_tensors;
@@ -2828,7 +2828,7 @@ index 08aedfdd9..1f6def503 100644
      std::string name;
  
      ggml_backend_cuda_buffer_context(int device, void * dev_ptr) :
-@@ -2084,6 +2088,10 @@ struct ggml_backend_cuda_buffer_context {
+@@ -2127,6 +2131,10 @@ struct ggml_backend_cuda_buffer_context {
              ggml_cuda_slab_work_release(device, slab_off, slab_need);   // the slab owns the region; the slack may go to the arena
              return;
          }
@@ -2839,7 +2839,7 @@ index 08aedfdd9..1f6def503 100644
          // A compute buffer allocated from the slab is a VIEW (handled above); everything else here is a
          // plain cudaMalloc pointer.
          CUDA_CHECK(cudaFree(dev_ptr));
-@@ -3155,6 +3163,126 @@ ggml_backend_buffer_type_t ggml_backend_cuda_buffer_type(int device) {
+@@ -3198,6 +3206,126 @@ ggml_backend_buffer_type_t ggml_backend_cuda_buffer_type(int device) {
      return &ggml_backend_cuda_buffer_types[device];
  }
  
@@ -2966,7 +2966,7 @@ index 08aedfdd9..1f6def503 100644
  // ------------------------------------------------------------------------------------------------
  // wip/kv-residency (TODO #117): the KV REGION buffer type -- provider P1 for the KV cache.
  //
-@@ -9396,8 +9524,25 @@ static int ggml_cuda_graph_max_tokens() {
+@@ -9472,8 +9600,25 @@ static int ggml_cuda_graph_max_tokens() {
      return max_tokens;
  }
  
@@ -2992,7 +2992,7 @@ index 08aedfdd9..1f6def503 100644
      return ggml_cuda_graph_n_tokens(cgraph) > (verify_graphs_off ? 1 : ggml_cuda_graph_max_tokens());
  }
  
-@@ -13226,6 +13371,15 @@ static ggml_backend_feature * ggml_backend_cuda_get_features(ggml_backend_reg_t
+@@ -13321,6 +13466,15 @@ static ggml_backend_feature * ggml_backend_cuda_get_features(ggml_backend_reg_t
  //   ggml_backend_cuda_kv_region_grow : int (*)(ggml_backend_buffer_t, uint32_t n_cells, uint32_t n_used)
  //                                      -- 1 ok, 0 n/a, -1 refused   (n_used = the unpadded extent: the
  //                                      window's spill boundary follows it, the MAPPING follows n_cells)
@@ -3008,7 +3008,7 @@ index 08aedfdd9..1f6def503 100644
  static ggml_backend_buffer_type_t ggml_backend_cuda_kv_region_buft_for_dev(ggml_backend_dev_t dev) {
      for (int i = 0; i < ggml_backend_cuda_get_device_count(); i++) {
          if (ggml_backend_reg_dev_get(ggml_backend_cuda_reg(), i) == dev) {
-@@ -13245,8 +13399,102 @@ static ggml_backend_buffer_type_t ggml_backend_cuda_kv_region_buft_split_for_dev
+@@ -13340,8 +13494,102 @@ static ggml_backend_buffer_type_t ggml_backend_cuda_kv_region_buft_split_for_dev
      return nullptr;
  }
  
@@ -3111,7 +3111,7 @@ index 08aedfdd9..1f6def503 100644
      if (strcmp(name, "ggml_backend_cuda_kv_pool_mirror_buft") == 0) {
          return (void *) ggml_backend_cuda_kv_pool_mirror_buft_for_dev;
      }
-@@ -13256,6 +13504,9 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
+@@ -13351,6 +13599,9 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
      if (strcmp(name, "ggml_backend_cuda_kv_region_buft") == 0) {
          return (void *) ggml_backend_cuda_kv_region_buft_for_dev;
      }
@@ -3121,7 +3121,7 @@ index 08aedfdd9..1f6def503 100644
      if (strcmp(name, "ggml_backend_cuda_kv_region_buft_split") == 0) {
          return (void *) ggml_backend_cuda_kv_region_buft_split_for_dev;
      }
-@@ -13282,6 +13533,9 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
+@@ -13377,6 +13628,9 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
      if (strcmp(name, "ggml_backend_cuda_fattn_stage_bound") == 0) {
          return (void *) ggml_backend_cuda_fattn_stage_bound;
      }
@@ -5307,10 +5307,10 @@ index dc1538c25..90626763a 100644
 +    uint32_t kv_start = 0;   // BigOne: the first cell of the KV range (llama_kv_cache::get_kv_start())
  };
 diff --git a/src/llama-memory-recurrent.cpp b/src/llama-memory-recurrent.cpp
-index cd521b189..9df279598 100644
+index 4e4167b9a..c64f9544a 100644
 --- a/src/llama-memory-recurrent.cpp
 +++ b/src/llama-memory-recurrent.cpp
-@@ -323,10 +323,8 @@ bool llama_memory_recurrent::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos
+@@ -334,10 +334,8 @@ bool llama_memory_recurrent::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos
                  const llama_pos rollback = cell.pos - (p0 - 1);
                  // pending rollback is single-use
                  const bool pending = rs_idx[seq_id] != 0;
@@ -5323,7 +5323,7 @@ index cd521b189..9df279598 100644
                  if (!pending && rollback >= 1 && rollback <= bound) {
                      if (rs_replay) {
                          // the next ubatch replays only the kept pending tokens
-@@ -1598,6 +1596,32 @@ void llama_memory_recurrent::anchor_input(uint32_t i, int32_t & row, int32_t & n
+@@ -1618,6 +1616,32 @@ void llama_memory_recurrent::anchor_input(uint32_t i, int32_t & row, int32_t & n
      fac_dst = (int32_t) (cell.fpar * size + cell_idx);
  }
  

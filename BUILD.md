@@ -8,7 +8,7 @@ to repeat the build on either system.
 ## The result
 
 A HIP build of llama.cpp for gfx1201 whose source tree is llama.cpp at the pinned commit, with the rdna-boosts release
-applied by its own script, then this repository's nine patch files, built with two GEMM kernels from
+applied by its own script, then this repository's nine patch files, built with three GEMM kernels from
 [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma) embedded.  `llama-server` is all the measurements need
 (`llama-bench` for speed alone).
 
@@ -17,9 +17,9 @@ applied by its own script, then this repository's nine patch files, built with t
 | what | version |
 |---|---|
 | llama.cpp | commit `81a22ceb7bf3026860664cc08d8918849c7ad65d` (master, the build tag `b12866`, 507 commits after `v1.0.0`; also in rdna-boosts' `release.json`, field `base`) |
-| llama-cpp-rdna-boosts | release tag `v18-81a22ceb7-r403` = commit `be4244d9de9c882f2ab1c3e8bd10aa337b4a984c`.  If the tag or the repository is gone: the tag `pin/v18-81a22ceb7-r403` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), the same commit |
+| llama-cpp-rdna-boosts | release tag `v18-81a22ceb7-r415` = commit `a343d809552b9974049abce7fe67682dd7b760dc`.  If the tag or the repository is gone: the tag `pin/v18-81a22ceb7-r415` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), the same commit |
 | this repository | all nine files in `patches/`, in this order: `J1-*`, `J2-*-prefill-a-*`, `J3-*`, `J4-*`, `J5-*`, `J6-*`, `J7-*`, `J2-*-prefill-b-*`, `FW1-*` (J2 v17 is the two J2 files; part b needs J4-J7's server and state code, so it goes after J7; FW1 builds on J2's K1 and goes last) |
-| frankenstein-wmma | commit `2ed6126ba4763585bc68de501d1aad678cabb343` of [overdoingism/frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma): its code objects `frank_v2.co` and `frank_v2_glu.co`, assembled with the ROCm below ([checkpoints](#checkpoints) for their SHA-256) |
+| frankenstein-wmma | commit `409c9fe40b240a621de3d422920b9f4710851067` of [overdoingism/frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma): its code objects `frank_v2.co`, `frank_v2_glu.co` and `frank_v2_gsu.co`, assembled with the ROCm below ([checkpoints](#checkpoints) for their SHA-256) |
 | ROCm | 10.0.0 with hipBLASLt.  Linux: AMD's TheRock Python packages `rocm[libraries,devel,device-gfx1201]==10.0.0`, whose `_rocm_sdk_devel` folder is the ROCm root.  Windows: TheRock's `therock-dist-windows-gfx120X-all-10.0.0` (URL and SHA-256 in the [CI workflow](.github/workflows/windows-gfx1201.yml)).  HIP compiler: that release's clang (`AMD clang version 23.0.0git`, llvm-project `8f497e0992fb`) |
 | compilers, build tools | Linux: GCC 13.3 for C / C++, CMake 3.28, make.  Windows: the SDK's clang for C, C++ and HIP, Visual Studio 2022 (not 2026) for the libraries and tools, CMake 4.3, Ninja, Git for Windows |
 | GPU | gfx1201 (Radeon AI PRO R9700).  gfx1200 takes the same paths but is untested |
@@ -35,7 +35,7 @@ applied by its own script, then this repository's nine patch files, built with t
    each checked with `git apply --check` right before it is applied: each patch builds on the ones before it, so checking
    them all up front fails.  J2 part b goes after J7: J2 v17 is the two J2 files together, and part b needs J4-J7's server
    and state code.  FW1 goes last.  They are plain diffs; nothing more is committed.
-4. frankenstein-wmma's two code objects, made from its pinned commit with the same ROCm's clang
+4. frankenstein-wmma's three code objects, made from its pinned commit with the same ROCm's clang
    ([below](#frankenstein-wmma-code-objects)).
 5. A HIP build for gfx1201 with the ROCm 10.0.0 compiler and libraries, configured after step 3, with
    `GGML_HIP_FRANK_WMMA_DIR` naming the folder of step 4.
@@ -62,11 +62,11 @@ applied by its own script, then this repository's nine patch files, built with t
 | after | command | tree |
 |---|---|---|
 | the llama.cpp checkout | `git rev-parse HEAD^{tree}` | `b12c13b263991087c4d0c9deab12d437d1199130` (`release.json` field `base_tree`) |
-| `apply-all.sh` | `git rev-parse HEAD^{tree}` | `1b83702f77de99d6e752bfdbc2af698f13c77521` (`release.json` field `tree`); the branch tip is commit `22658f1ac0952e90bce0f658ad5f7b09fdf27783` (field `tip`) |
-| J1 to J7 (J2 part a only) | `git add -A`, then `git write-tree` | `01aa2f7cc548a88aa0b01f2a4a3660f614646c1c` |
-| the J files (J2 part b after J7) | `git add -A`, then `git write-tree` | `738fe8381747add3339adbdc15531967f2529685` |
-| all nine files (FW1 last) | `git add -A`, then `git write-tree` | `b77da29640f284b5ca197a87a39c51e1b7f1e76d` |
-| frankenstein-wmma's code objects | `sha256sum` | `frank_v2.co` `af5de0cb175c106736e34eee2814d4647dfac098de0ec2a0bbbd0ba63e5b157d`, `frank_v2_glu.co` `e87ee543816ce2d1b12a968ff7976f8589feb3fa9decac9d8329778e02b29a91` |
+| `apply-all.sh` | `git rev-parse HEAD^{tree}` | `75d49540055a310d1647446f372c769ba826ca60` (`release.json` field `tree`); the branch tip is commit `2cff8fe9d13e6aaab0c20f306f958d19559bf8f4` (field `tip`) |
+| J1 to J7 (J2 part a only) | `git add -A`, then `git write-tree` | `f205ea976b4d418702e321acce56b0fc9fd58483` |
+| the J files (J2 part b after J7) | `git add -A`, then `git write-tree` | `2b0de0b6d09b8c6dbeb28fe1ad6f3bd259489941` |
+| all nine files (FW1 last) | `git add -A`, then `git write-tree` | `9afa7f3b1796d8c1f912c7c1118adf4cbe7e2511` |
+| frankenstein-wmma's code objects | `sha256sum` | `frank_v2.co` `af5de0cb175c106736e34eee2814d4647dfac098de0ec2a0bbbd0ba63e5b157d`, `frank_v2_glu.co` `e87ee543816ce2d1b12a968ff7976f8589feb3fa9decac9d8329778e02b29a91`, `frank_v2_gsu.co` `eba3bdfddac058fb63ffdf4ce4618d80e3857f1cdbee18fe723ea8f23feef093` |
 
 `git apply` leaves the new files untracked, so the three checks after it stage everything first (that changes no file).  A build
 folder named `build*` at the top is ignored by llama.cpp's `.gitignore`; check before configuring if it lives elsewhere
@@ -74,7 +74,7 @@ inside the tree.
 
 ## frankenstein-wmma code objects
 
-FW1's two GEMM kernels come from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma) (MIT) as gfx1201
+FW1's three GEMM kernels come from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma) (MIT) as gfx1201
 code objects, made from assembly by its tools and embedded into `ggml-hip` at build time.  From a checkout of the pinned
 commit, with the ROCm 10.0.0 clang (`$CL` below) and Python 3:
 
@@ -82,14 +82,15 @@ commit, with the ROCm 10.0.0 clang (`$CL` below) and Python 3:
 mkdir -p build
 python3 tools/mkv1.py kernels/ref626/frank626.s build/frank_v2.s --frag
 python3 tools/mkv1.py kernels/ref626/frank626.s build/frank_v2_glu.s --frag --glu
-for k in frank_v2 frank_v2_glu; do
+python3 tools/mkvar.py build/frank_v2.s build/frank_v2_gsu.s --gsu
+for k in frank_v2 frank_v2_glu frank_v2_gsu; do
   $CL -x assembler -target amdgcn-amd-amdhsa -mcode-object-version=4 -mcpu=gfx1201 -c -o build/$k.o build/$k.s
   $CL -target amdgcn-amd-amdhsa -mcpu=gfx1201 -o build/$k.co build/$k.o
 done
-sha256sum build/frank_v2.co build/frank_v2_glu.co
+sha256sum build/frank_v2.co build/frank_v2_glu.co build/frank_v2_gsu.co
 ```
 
-These are the commands of its `tools/build.sh` for the two files (the script also builds the reference kernel and a test
+These are the commands of its `tools/build.sh` for the three files (the script also builds the reference kernel and a test
 program that needs hipBLASLt; `ROCM_PATH` points it at the ROCm root).  On Windows run the same commands in PowerShell with
 `python` and the SDK's `lib\llvm\bin\clang.exe`.  The hashes must equal those under [checkpoints](#checkpoints): the
 code objects are the same bytes on every machine with this ROCm.  Then configure with
@@ -104,7 +105,7 @@ code objects are the same bytes on every machine with this ROCm.  Then configure
 | `GPU_TARGETS` (we also set its older name `AMDGPU_TARGETS`) | `gfx1201` | the GPU the measurements ran on |
 | `GGML_HIP_NO_VMM` | `ON` (the default) | with `OFF` a long context overflows into shared GPU memory on Windows and prefill drops to about a quarter |
 | `FRANK_HIPBLASLT` | `ON` (the default) | links hipBLASLt for the fp8 prefill matmuls (J2's K1 and M4).  The configure log must say `FRANK_HIPBLASLT: hipBLASLt found, FRANK_KQ_BLAS available`; `not found, FRANK_KQ_BLAS compiled out` means the build lacks them |
-| `GGML_HIP_FRANK_WMMA_DIR` | the folder holding `frank_v2.co` and `frank_v2_glu.co` (step 4) | embeds FW1's GEMM kernels into `ggml-hip`.  The configure log must say `GGML_HIP_FRANK_WMMA_DIR: K1's frankenstein-wmma kernels embedded from ...`; without the option FW1's code is built but has no kernels, and K1's GEMMs all stay on hipBLASLt (the same output, prefill 2.5-2.8 % slower).  Read when configuring: configure again after changing the files |
+| `GGML_HIP_FRANK_WMMA_DIR` | the folder holding `frank_v2.co`, `frank_v2_glu.co` and `frank_v2_gsu.co` (step 4) | embeds FW1's GEMM kernels into `ggml-hip`.  The configure log must say `GGML_HIP_FRANK_WMMA_DIR: K1's frankenstein-wmma kernels embedded from ...` and `GGML_HIP_FRANK_WMMA_DIR: the split-K kernel frank_v2_gsu.co embedded too` (without `frank_v2_gsu.co` in the folder the GEMMs hipBLASLt would split stay on hipBLASLt, the same output); without the option FW1's code is built but has no kernels, and K1's GEMMs all stay on hipBLASLt (the same output, prefill 2.5-2.8 % slower).  Read when configuring: configure again after changing the files |
 | `CMAKE_HIP_COMPILER` | ROCm 10.0.0's `lib/llvm/bin/clang` (`clang.exe` on Windows) | otherwise CMake may find another ROCm's compiler |
 | `CMAKE_PREFIX_PATH` | the ROCm root | the HIP, hipBLAS and hipBLASLt CMake packages of the same ROCm |
 | `CMAKE_C_COMPILER`, `CMAKE_CXX_COMPILER` | Windows only: the SDK's `clang.exe`, `clang++.exe` | the MSVC ABI build the SDK expects |
@@ -118,7 +119,7 @@ them.
 
 All systems:
 
-- Compare `git rev-parse v18-81a22ceb7-r403^{commit}` with the commit above.  This release's tag is annotated:
+- Compare `git rev-parse v18-81a22ceb7-r415^{commit}` with the commit above.  This release's tag is annotated:
   `git rev-parse <tag>` without `^{commit}` prints the tag object instead.  The `pin/` tag in the fork points at the commit
   itself.
 - `apply-all.sh` needs a clean llama.cpp tree and no existing `rdna-boosts` branch (it sets the committer identity
