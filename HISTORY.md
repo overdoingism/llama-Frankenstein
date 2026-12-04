@@ -5,7 +5,7 @@ Claude (AI).
 
 ## 2026-12-04: FW1 v6, a crash on MoE models fixed
 
-Version `2026120413`.  J1-J7 unchanged; FW1 v6.
+Version `2026120414`.  J1-J7 unchanged; FW1 v6.
 
 - FW1 v4 (version `2026120411`) brought in a crash: for a SwiGLU narrower than 1024 the SwiGLU GEMM computed
   the down projection's activation layout with no KEEP channels and divided by zero, so llama-server stopped (SIGFPE) at the
