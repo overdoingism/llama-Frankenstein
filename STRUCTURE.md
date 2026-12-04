@@ -8,9 +8,9 @@ Written with Claude (AI).
 The seven groups follow the order of inference.  Each is one patch, `J<n>-81a-<part>-v<version>.patch`, except J2, which
 is two: `J2-81a-prefill-a-v17.patch` and `J2-81a-prefill-b-v17.patch` (J2 v17 is both).  They are applied in number order on
 rdna-boosts `v18-81a22ceb7-r415`, with J2's part b after J7: it needs J4-J7's server and state code.  FW1
-(`FW1-81a-wmma-v5.patch`) puts K1's and M4's GEMMs on kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma)
+(`FW1-81a-wmma-v6.patch`) puts K1's and M4's GEMMs on kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma)
 and goes last.  The files in order: J1 attention v6.1, J2 prefill-a v17, J3 decode v7.1, J4 sampling v1, J5 speculative v3.1,
-J6 step v12.1, J7 state v3.3, J2 prefill-b v17, FW1 wmma v5.  A group alone is not guaranteed to build; every part has a
+J6 step v12.1, J7 state v3.3, J2 prefill-b v17, FW1 wmma v6.  A group alone is not guaranteed to build; every part has a
 switch.  A version with a decimal (`v4.1`) is
 a group adapted to a new base or a small follow-up to the version before; its next change drops the decimal.
 
@@ -314,6 +314,11 @@ the GEMM kernel with hipBLASLt's own split of K (from the TensileLite code it wa
 slices from hipBLASLt's rule, then hipBLASLt's sum of the slices.  The same bits as hipBLASLt (all 167 GEMMs checked over 20
 prompt lengths, 22 server requests word for word); prefill +0.13 % at 8K and 32K.  Without `frank_v2_gsu.co` in the build
 those shapes stay on hipBLASLt.
+
+v6 (2026-12-04) fixes a crash v4 brought in: for a SwiGLU narrower than 1024 (a MoE model's shared expert, e.g.
+Qwen3.6-35B-A3B and Qwen4-35B-A3B) the SwiGLU GEMM computed the down projection's activation layout with no KEEP channels and
+divided by zero, which stopped llama-server at the first long prefill.  Such a SwiGLU now goes to the separate GEMMs, as
+before v4; nothing else changes (the same bits on Qwen3.8-27B).
 
 | part | what | switch | type |
 |---|---|---|---|

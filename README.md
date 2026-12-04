@@ -1,6 +1,6 @@
 # Llama-Frankenstein
 
-**Latest: 2026120411**
+**Latest: 2026120413**
 
 Patches for [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) on AMD RDNA4 (gfx1201, Radeon AI PRO
 R9700).  They sew techniques from published papers onto llama.cpp and rdna-boosts, a body sewn together from the parts of
@@ -12,7 +12,7 @@ trees and where to get each: [BUILD.md](BUILD.md).
 
 | | version |
 |---|---|
-| Llama-Frankenstein (these patches) | `2026120411` |
+| Llama-Frankenstein (these patches) | `2026120413` |
 | llama.cpp | master `81a22ceb7` (build `b12866`) |
 | llama-cpp-rdna-boosts | `v18-81a22ceb7-r415` |
 | ROCm | 10.0.0 (AMD's TheRock packages; the libraries loaded at run time come from it too) |
@@ -67,7 +67,7 @@ again since.
 | date | update |
 |---|---|
 | 2026&#8209;11&#8209;30 | [A fresh start](HISTORY.md#2026-11-30-a-fresh-start), version `2026113013`: J1-J7 and FW1 on `v18-919794500-r382` |
-| 2026&#8209;12&#8209;04 | Latest minor update: [rdna-boosts r415, J3 v7.1, FW1 v4 and v5](HISTORY.md#2026-12-04-rdna-boosts-r415-j3-v71-fw1-v4-and-v5), version `2026120411` |
+| 2026&#8209;12&#8209;04 | Latest minor update: [FW1 v6, a crash on MoE models fixed](HISTORY.md#2026-12-04-fw1-v6-a-crash-on-moe-models-fixed), after [rdna-boosts r415, J3 v7.1, FW1 v4 and v5](HISTORY.md#2026-12-04-rdna-boosts-r415-j3-v71-fw1-v4-and-v5), version `2026120413` |
 
 The version is the date and hour (24-hour, UTC+8) of the commit that last changed the patches or the build guide, with
 `.2` and so on for another such release in the same hour; an update of the other documents keeps it.  Every update in

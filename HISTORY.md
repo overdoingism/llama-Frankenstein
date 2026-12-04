@@ -3,6 +3,18 @@
 Every update of this repository, newest first.  The short table is in the [README](README.md#history).  Written with
 Claude (AI).
 
+## 2026-12-04: FW1 v6, a crash on MoE models fixed
+
+Version `2026120413`.  J1-J7 unchanged; FW1 v6.
+
+- FW1 v4 (version `2026120411`) brought in a crash: for a SwiGLU narrower than 1024 the SwiGLU GEMM computed
+  the down projection's activation layout with no KEEP channels and divided by zero, so llama-server stopped (SIGFPE) at the
+  first prefill of 1,024 or more tokens on a MoE model whose shared expert is that narrow: Qwen3.6-35B-A3B, Qwen4-35B-A3B.
+  Dense models with wide FFNs, such as Qwen3.8-27B, never reach it.  v6 sends such a SwiGLU to the separate GEMMs, as before
+  v4.
+- Checked: Qwen3.6-35B-A3B (UD-Q4_K_M) through prefills of 2,048 and 8,192 tokens, which stopped `2026120411`; on Qwen3.8-27B
+  UD-Q4_K_XL the 22 server requests give the same text as `2026120411`.
+
 ## 2026-12-04: rdna-boosts r415, J3 v7.1, FW1 v4 and v5
 
 Version `2026120411`.  On rdna-boosts `v18-81a22ceb7-r415` (the same llama.cpp `81a22ceb7` as r403): J1 v6.1, J2 v17, J3 v7.1,

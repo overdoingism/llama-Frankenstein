@@ -16,7 +16,7 @@ index 7f392048d..36cdd773e 100644
      // A SCALED matmul (upstream a38695013 moved the weight scale onto the matmul operand, src[2+i] / src[3+i]) must
      // not enter a fused arm that does not thread that scale: the arm elides the graph node that would have applied it
 diff --git a/ggml/src/ggml-cuda/lf-kq-blas.cu b/ggml/src/ggml-cuda/lf-kq-blas.cu
-index 94eee7393..73cc713cf 100644
+index 94eee7393..78c2f7222 100644
 --- a/ggml/src/ggml-cuda/lf-kq-blas.cu
 +++ b/ggml/src/ggml-cuda/lf-kq-blas.cu
 @@ -22,6 +22,18 @@
@@ -743,6 +743,15 @@ index 94eee7393..73cc713cf 100644
  };
  std::map<cudaStream_t, lf_kq8_act> g_lf_kq8_acts;   // under lf_blt().mutex
  
+@@ -1277,7 +1788,7 @@ struct lf_kq8_act_layout {
+         const int Kp = K + 2 * kk;
+         o_sx  = ((size_t) T * Kp + 255) / 256 * 256;
+         o_g   = o_sx + 64; o_idx = o_g + 64; o_cb = o_idx + ((size_t) kk * 4 + 255) / 256 * 256;
+-        G     = std::max(1, std::min(64, 4096 / kk));               // stage-1 blocks: G * k candidates <= 4096
++        G     = kk > 0 ? std::max(1, std::min(64, 4096 / kk)) : 1;  // stage-1 blocks: G * k candidates <= 4096 (no KEEP: 1)
+         seg   = (K + G - 1) / G;
+         o_ps  = o_cb + ((size_t) K * 4 + 255) / 256 * 256;
+         o_cd  = o_ps + ((size_t) K + 255) / 256 * 256;
 @@ -1344,8 +1855,8 @@ __global__ void lf_kq8_q_to_fp8(const void * __restrict__ vx, const float * __re
          w[q] = __builtin_amdgcn_cvt_pk_fp8_f32(h[4 * q + 0] * inv, h[4 * q + 1] * inv, 0, false);
          w[q] = __builtin_amdgcn_cvt_pk_fp8_f32(h[4 * q + 2] * inv, h[4 * q + 3] * inv, w[q], true);

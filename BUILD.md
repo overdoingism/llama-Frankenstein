@@ -65,7 +65,7 @@ applied by its own script, then this repository's nine patch files, built with t
 | `apply-all.sh` | `git rev-parse HEAD^{tree}` | `75d49540055a310d1647446f372c769ba826ca60` (`release.json` field `tree`); the branch tip is commit `2cff8fe9d13e6aaab0c20f306f958d19559bf8f4` (field `tip`) |
 | J1 to J7 (J2 part a only) | `git add -A`, then `git write-tree` | `f205ea976b4d418702e321acce56b0fc9fd58483` |
 | the J files (J2 part b after J7) | `git add -A`, then `git write-tree` | `2b0de0b6d09b8c6dbeb28fe1ad6f3bd259489941` |
-| all nine files (FW1 last) | `git add -A`, then `git write-tree` | `9afa7f3b1796d8c1f912c7c1118adf4cbe7e2511` |
+| all nine files (FW1 last) | `git add -A`, then `git write-tree` | `c3e7f2ed5a181452228f95811fca9cf1c50a0907` |
 | frankenstein-wmma's code objects | `sha256sum` | `frank_v2.co` `af5de0cb175c106736e34eee2814d4647dfac098de0ec2a0bbbd0ba63e5b157d`, `frank_v2_glu.co` `e87ee543816ce2d1b12a968ff7976f8589feb3fa9decac9d8329778e02b29a91`, `frank_v2_gsu.co` `eba3bdfddac058fb63ffdf4ce4618d80e3857f1cdbee18fe723ea8f23feef093` |
 
 `git apply` leaves the new files untracked, so the three checks after it stage everything first (that changes no file).  A build

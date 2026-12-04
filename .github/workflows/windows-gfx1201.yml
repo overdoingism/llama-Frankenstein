@@ -55,7 +55,7 @@ jobs:
           bash ../rdna-boosts/scripts/apply-all.sh .
           # J2 v17 is two files: part b goes after J7 (it needs J4-J7's server and state code); FW1 last
           for f in J1-81a-attention-v6.1 J2-81a-prefill-a-v17 J3-81a-decode-v7.1 J4-81a-sampling-v1 \
-                   J5-81a-speculative-v3.1 J6-81a-step-v12.1 J7-81a-state-v3.3 J2-81a-prefill-b-v17 FW1-81a-wmma-v5; do
+                   J5-81a-speculative-v3.1 J6-81a-step-v12.1 J7-81a-state-v3.3 J2-81a-prefill-b-v17 FW1-81a-wmma-v6; do
             echo "applying $f.patch"
             git apply "../overdoing/patches/$f.patch"
           done
