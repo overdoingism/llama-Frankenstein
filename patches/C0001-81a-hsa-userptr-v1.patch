@@ -1,0 +1,25 @@
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index fc286c679..968aab8cd 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -633,6 +633,20 @@ static bool ggml_cuda_device_served(const int cc) {
+ }
+ #endif // defined(GGML_USE_HIP)
+ 
++#if defined(GGML_USE_HIP) && defined(__linux__)
++// ROCr maps pageable host memory as userptr buffer objects unless HSA_USERPTR_FOR_PAGED_MEM=0; when the kernel moves such a page
++// (swap, compaction), KFD evicts the whole process's queues and the GPU stalls (measured: 23 stalls / 1164 ms in a long serving run,
++// none with the switch, same text and speed).  Default it to 0 before the runtime initializes; a value the user set is kept, and
++// FRANK_ALL=0 keeps ROCr's own default.
++__attribute__((constructor)) static void ggml_hip_default_userptr_off() {
++    const char * a = getenv("FRANK_ALL");
++    if (a != nullptr && a[0] == '0' && a[1] == '\0') {
++        return;
++    }
++    setenv("HSA_USERPTR_FOR_PAGED_MEM", "0", /*overwrite=*/0);
++}
++#endif
++
+ static ggml_cuda_device_info ggml_cuda_init() {
+     ggml_cuda_device_info info = {};
+ 

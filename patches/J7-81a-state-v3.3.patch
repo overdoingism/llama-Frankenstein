@@ -11,7 +11,7 @@ index 920bad889..5f85c9a9a 100644
      subproc.cpp
      subproc.h
 diff --git a/common/common.cpp b/common/common.cpp
-index 93be9f0b4..ce26c536c 100644
+index 1b3a0b8b1..d83e0088b 100644
 --- a/common/common.cpp
 +++ b/common/common.cpp
 @@ -16,6 +16,7 @@
@@ -39,7 +39,7 @@ index 93be9f0b4..ce26c536c 100644
  }
  
  void common_params_print_info(const common_params & params, bool print_devices) {
-@@ -2991,6 +2995,64 @@ void common_prompt_checkpoint::update_pos(
+@@ -3038,6 +3042,64 @@ void common_prompt_checkpoint::update_pos(
      this->pos_max  = pos_max;
  }
  
@@ -104,7 +104,7 @@ index 93be9f0b4..ce26c536c 100644
  void common_prompt_checkpoint::update_tgt(
          llama_context * ctx,
          llama_seq_id seq_id,
-@@ -3001,7 +3063,13 @@ void common_prompt_checkpoint::update_tgt(
+@@ -3048,7 +3110,13 @@ void common_prompt_checkpoint::update_tgt(
  
      const size_t ckpt_size = llama_state_seq_get_size_ext(ctx, seq_id, flags);
  
@@ -119,7 +119,7 @@ index 93be9f0b4..ce26c536c 100644
  
      const size_t n = llama_state_seq_get_data_ext(ctx, data_tgt.data(), ckpt_size, seq_id, flags);
      if (n != ckpt_size) {
-@@ -3019,7 +3087,13 @@ void common_prompt_checkpoint::update_dft(
+@@ -3066,7 +3134,13 @@ void common_prompt_checkpoint::update_dft(
  
      const size_t ckpt_size = llama_state_seq_get_size_ext(ctx, seq_id, flags);
  
@@ -134,7 +134,7 @@ index 93be9f0b4..ce26c536c 100644
  
      const size_t n = llama_state_seq_get_data_ext(ctx, data_dft.data(), ckpt_size, seq_id, flags);
      if (n != ckpt_size) {
-@@ -3039,7 +3113,8 @@ bool common_prompt_checkpoint::load_tgt(
+@@ -3086,7 +3160,8 @@ bool common_prompt_checkpoint::load_tgt(
          return true;
      }
  
@@ -144,7 +144,7 @@ index 93be9f0b4..ce26c536c 100644
      return n == data_tgt.size();
  }
  
-@@ -3055,7 +3130,8 @@ bool common_prompt_checkpoint::load_dft(
+@@ -3102,7 +3177,8 @@ bool common_prompt_checkpoint::load_dft(
          return true;
      }
  
@@ -362,10 +362,10 @@ index 000000000..050f63b50
 +    }
 +}
 diff --git a/include/llama.h b/include/llama.h
-index 15e5c04ad..2c5f49ecf 100644
+index e8d978daf..4d2d7c71a 100644
 --- a/include/llama.h
 +++ b/include/llama.h
-@@ -1081,13 +1081,49 @@ extern "C" {
+@@ -1087,13 +1087,49 @@ extern "C" {
  // Getting the state for a seq_id with this flag invalidates all prior states gotten for that seq_id with this flag.
  #define LLAMA_STATE_SEQ_FLAGS_ON_DEVICE 2
  
@@ -416,10 +416,10 @@ index 15e5c04ad..2c5f49ecf 100644
              struct llama_context * ctx,
                           uint8_t * dst,
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index dfd5a2622..435ebbd2b 100644
+index d6d983d93..e70353b5a 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -23,6 +23,7 @@
+@@ -24,6 +24,7 @@
  #include "llama.h"
  
  #include <algorithm>
@@ -427,16 +427,16 @@ index dfd5a2622..435ebbd2b 100644
  #include <cinttypes>
  #include <cmath>
  #include <cstring>
-@@ -1277,6 +1278,8 @@ llama_context::llama_context(
- }
+@@ -1339,6 +1340,8 @@ llama_context::~llama_context() {
+     meta_slot_pairs().release(meta_slot_pair);
+     meta_slot_pair = -1;
  
- llama_context::~llama_context() {
 +    state_wait(); // a LLAMA_STATE_SEQ_FLAGS_ASYNC copy still reads the stage and the events freed below
 +    state_copy_backends.clear();
      for (auto & be : state_pipe_evs) {
          for (ggml_backend_event_t ev : be.second) {
              if (ev != nullptr) {
-@@ -1949,6 +1952,7 @@ bool llama_context::memory_update(bool optimize) {
+@@ -2015,6 +2018,7 @@ bool llama_context::memory_update(bool optimize) {
          gf_res_prev_active = nullptr;
          gf_res_prev_active_alt = nullptr;
  
@@ -444,7 +444,7 @@ index dfd5a2622..435ebbd2b 100644
          if (!mctx->apply()) {
              LLAMA_LOG_ERROR("%s: failed to apply memory update\n", __func__);
          }
-@@ -2924,6 +2928,9 @@ bool llama_context::set_adapter_cvec(
+@@ -2990,6 +2994,9 @@ bool llama_context::set_adapter_cvec(
      static const size_t GGML_DROP_RESERVE_SLACK_BYTES = (size_t) 512 << 20;
  
  llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype, llama_memory_context_i * mctx, ggml_status & ret) {
@@ -454,7 +454,7 @@ index dfd5a2622..435ebbd2b 100644
      if (mctx && !mctx->apply()) {
          LLAMA_LOG_ERROR("%s: failed to apply memory context\n", __func__);
          ret = GGML_STATUS_FAILED;
-@@ -4939,20 +4946,79 @@ private:
+@@ -5010,20 +5017,79 @@ private:
  // synchronous read costs a device sync plus a bounce through the shared pinned chunk.  Instead, queue them all
  // as async copies into one reused pinned staging area, synchronize each backend once, and copy to the caller's
  // buffer on the host.  Restores are batched the same way through the same stage (llama_io_read_host, below;
@@ -539,7 +539,7 @@ index dfd5a2622..435ebbd2b 100644
  }
  
  // Pipelined batched state copies (fold r151, PR #233).  The batched copy ran the host memcpy into/out of the
-@@ -5217,6 +5283,8 @@ static bool llama_state_copy_bounces(ggml_backend_buffer_t buf) {
+@@ -5288,6 +5354,8 @@ static bool llama_state_copy_bounces(ggml_backend_buffer_t buf) {
  }
  
  class llama_io_write_host : public llama_io_write_i {
@@ -548,7 +548,7 @@ index dfd5a2622..435ebbd2b 100644
  public:
      llama_io_write_host(
              uint8_t * p, size_t len, llama_context * lctx = nullptr) : ptr(p), base_ptr(p), buf_size(len), lctx(lctx) {}
-@@ -5405,37 +5473,150 @@ public:
+@@ -5476,37 +5544,150 @@ public:
          return true;
      }
  
@@ -706,7 +706,7 @@ index dfd5a2622..435ebbd2b 100644
          for (size_t g = 0; piped && g < n_grp; ++g) {
              for (size_t i = grp[g]; piped && i < grp[g + 1]; ++i) {
                  bool seen = false;
-@@ -5455,8 +5636,8 @@ public:
+@@ -5526,8 +5707,8 @@ public:
          size_t off = 0;
          for (size_t g = 0; g < n_grp; ++g) {
              for (size_t i = grp[g]; i < grp[g + 1]; ++i) {
@@ -717,7 +717,7 @@ index dfd5a2622..435ebbd2b 100644
              }
              if (piped) {
                  for (const auto & be : grp_ev[g]) {
-@@ -5468,43 +5649,35 @@ public:
+@@ -5539,43 +5720,35 @@ public:
              llama_state_sync_all(bks);
          }
          size_t stage_off = 0;
@@ -784,7 +784,7 @@ index dfd5a2622..435ebbd2b 100644
          }
          return true;
      }
-@@ -5582,6 +5755,8 @@ private:
+@@ -5653,6 +5826,8 @@ private:
  };
  
  class llama_io_read_host : public llama_io_read_i {
@@ -793,7 +793,7 @@ index dfd5a2622..435ebbd2b 100644
  public:
      llama_io_read_host(const uint8_t * p, size_t len, llama_context * lctx = nullptr) : ptr(p), base_ptr(p), lctx(lctx), buf_size(len) {}
  
-@@ -5754,38 +5929,90 @@ public:
+@@ -5825,38 +6000,90 @@ public:
          for (const auto & r : rinfos) {
              total += r.size;
          }
@@ -896,7 +896,7 @@ index dfd5a2622..435ebbd2b 100644
          }
          static const bool st_timing = getenv("LLAMA_STATE_TIMING") != nullptr;
          const int n_copy_threads = llama_state_copy_threads(total);
-@@ -5793,21 +6020,11 @@ public:
+@@ -5864,21 +6091,11 @@ public:
          for (size_t g = 0; g + 1 < grp.size(); ++g) {
              llama_state_copy_pieces(pcs, grp[g], grp[g + 1], n_copy_threads);
              for (size_t i = grp[g]; i < grp[g + 1]; ++i) {
@@ -920,7 +920,7 @@ index dfd5a2622..435ebbd2b 100644
                             total / 1048576.0, grp.size() - 1, (ggml_time_us() - t_pack) / 1e3);
          }
          llama_state_sync_all(bks);   // the stage is reused by the next state copy on this context
-@@ -6326,6 +6543,7 @@ size_t llama_context::state_get_size() {
+@@ -6397,6 +6614,7 @@ size_t llama_context::state_get_size() {
  }
  
  size_t llama_context::state_get_data(uint8_t * dst, size_t size) {
@@ -928,7 +928,7 @@ index dfd5a2622..435ebbd2b 100644
      llama_io_write_host io(dst, size, this);
      try {
          return state_write_data(io);
-@@ -6336,6 +6554,7 @@ size_t llama_context::state_get_data(uint8_t * dst, size_t size) {
+@@ -6407,6 +6625,7 @@ size_t llama_context::state_get_data(uint8_t * dst, size_t size) {
  }
  
  size_t llama_context::state_set_data(const uint8_t * src, size_t size) {
@@ -936,7 +936,7 @@ index dfd5a2622..435ebbd2b 100644
      llama_io_read_host io(src, size, this);
      try {
          return state_read_data(io);
-@@ -6362,6 +6581,19 @@ size_t llama_context::state_seq_get_size(llama_seq_id seq_id, llama_state_seq_fl
+@@ -6433,6 +6652,19 @@ size_t llama_context::state_seq_get_size(llama_seq_id seq_id, llama_state_seq_fl
  }
  
  size_t llama_context::state_seq_get_data(llama_seq_id seq_id, uint8_t * dst, size_t size, llama_state_seq_flags flags) {
@@ -956,7 +956,7 @@ index dfd5a2622..435ebbd2b 100644
      std::unique_ptr<llama_io_write_i> io;
      if (flags & LLAMA_STATE_SEQ_FLAGS_ON_DEVICE) {
          io = std::make_unique<llama_io_write_device>(dst, size, mem_storage[seq_id], this);
-@@ -6376,11 +6608,22 @@ size_t llama_context::state_seq_get_data(llama_seq_id seq_id, uint8_t * dst, siz
+@@ -6447,11 +6679,22 @@ size_t llama_context::state_seq_get_data(llama_seq_id seq_id, uint8_t * dst, siz
          return state_seq_write_data(*io, seq_id, flags);
      } catch (const std::exception & err) {
          LLAMA_LOG_ERROR("%s: error saving state: %s\n", __func__, err.what());
@@ -979,7 +979,7 @@ index dfd5a2622..435ebbd2b 100644
      // upstream 679d8677b's shape (one host io, the ON_DEVICE switch inside the try, a throw instead of
      // the GGML_ASSERT); the delivery's `this` (its state-staging hook) is kept on both ctors
      std::unique_ptr<llama_io_read_i> io = std::make_unique<llama_io_read_host>(src, size, this);
-@@ -6423,6 +6666,7 @@ size_t llama_context::state_seq_set_data(llama_seq_id seq_id, const uint8_t * sr
+@@ -6494,6 +6737,7 @@ size_t llama_context::state_seq_set_data(llama_seq_id seq_id, const uint8_t * sr
  }
  
  bool llama_context::state_load_file(const char * filepath, llama_token * tokens_out, size_t n_token_capacity, size_t * n_token_count_out) {
@@ -987,7 +987,7 @@ index dfd5a2622..435ebbd2b 100644
      llama_file file(filepath, "rb");
  
      // sanity checks
-@@ -6466,6 +6710,7 @@ bool llama_context::state_load_file(const char * filepath, llama_token * tokens_
+@@ -6537,6 +6781,7 @@ bool llama_context::state_load_file(const char * filepath, llama_token * tokens_
  }
  
  bool llama_context::state_save_file(const char * filepath, const llama_token * tokens, size_t n_token_count) {
@@ -995,7 +995,7 @@ index dfd5a2622..435ebbd2b 100644
      llama_file file(filepath, "wb");
  
      file.write_u32(LLAMA_SESSION_MAGIC);
-@@ -6483,6 +6728,7 @@ bool llama_context::state_save_file(const char * filepath, const llama_token * t
+@@ -6554,6 +6799,7 @@ bool llama_context::state_save_file(const char * filepath, const llama_token * t
  }
  
  size_t llama_context::state_seq_load_file(llama_seq_id seq_id, const char * filepath, llama_token * tokens_out, size_t n_token_capacity, size_t * n_token_count_out) {
@@ -1003,7 +1003,7 @@ index dfd5a2622..435ebbd2b 100644
      llama_file file(filepath, "rb");
  
      // version checks
-@@ -6537,6 +6783,7 @@ size_t llama_context::state_seq_load_file(llama_seq_id seq_id, const char * file
+@@ -6608,6 +6854,7 @@ size_t llama_context::state_seq_load_file(llama_seq_id seq_id, const char * file
  }
  
  size_t llama_context::state_seq_save_file(llama_seq_id seq_id, const char * filepath, const llama_token * tokens, size_t n_token_count) {
@@ -1011,7 +1011,7 @@ index dfd5a2622..435ebbd2b 100644
      llama_file file(filepath, "wb");
  
      file.write_u32(LLAMA_STATE_SEQ_MAGIC);
-@@ -6602,6 +6849,10 @@ size_t llama_context::state_read_data(llama_io_read_i & io) {
+@@ -6673,6 +6920,10 @@ size_t llama_context::state_read_data(llama_io_read_i & io) {
      return io.n_bytes();
  }
  
@@ -1022,7 +1022,7 @@ index dfd5a2622..435ebbd2b 100644
  size_t llama_context::state_seq_write_data(llama_io_write_i & io, llama_seq_id seq_id, llama_state_seq_flags flags) {
      if (memory) {
          memory->state_write(io, seq_id, flags);
-@@ -7812,11 +8063,32 @@ size_t llama_state_seq_get_size_ext(llama_context * ctx, llama_seq_id seq_id, ll
+@@ -7883,11 +8134,32 @@ size_t llama_state_seq_get_size_ext(llama_context * ctx, llama_seq_id seq_id, ll
      return ctx->state_seq_get_size(seq_id, flags);
  }
  
@@ -1056,7 +1056,7 @@ index dfd5a2622..435ebbd2b 100644
      ctx->synchronize();
  
 diff --git a/src/llama-context.h b/src/llama-context.h
-index 04f220773..5a9672ea0 100644
+index b8fb925a3..cb3d39294 100644
 --- a/src/llama-context.h
 +++ b/src/llama-context.h
 @@ -14,6 +14,8 @@
@@ -1098,7 +1098,7 @@ index 04f220773..5a9672ea0 100644
      size_t state_seq_set_data(llama_seq_id seq_id, const uint8_t * src, size_t size, llama_state_seq_flags flags);
  
      bool state_load_file(
-@@ -612,6 +630,11 @@ private:
+@@ -636,6 +654,11 @@ private:
      // print 100 identical lines -- but a second context on a second shape still gets its own
      bool state_stage_dev_warned = false;
      std::vector<std::pair<ggml_backend_t, std::array<ggml_backend_event_t, n_state_pipe_events>>> state_pipe_evs;
@@ -1182,7 +1182,7 @@ index 198353146..152499824 100644
      // TODO: refactor [TAG_KV_CACHE_SHARE_CELLS]
      if (other) {
 diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
-index 90626763a..d0868a300 100644
+index 1203d4a8a..6cc8b6aa1 100644
 --- a/src/llama-kv-cache.h
 +++ b/src/llama-kv-cache.h
 @@ -198,6 +198,7 @@ public:
@@ -1194,10 +1194,10 @@ index 90626763a..d0868a300 100644
  
      //
 diff --git a/src/llama-memory-hybrid-iswa.cpp b/src/llama-memory-hybrid-iswa.cpp
-index 716b25116..9095cccf7 100644
+index af53cd52a..f39701fcd 100644
 --- a/src/llama-memory-hybrid-iswa.cpp
 +++ b/src/llama-memory-hybrid-iswa.cpp
-@@ -201,6 +201,10 @@ uint32_t llama_memory_hybrid_iswa::graph_extra_entries() const {
+@@ -200,6 +200,10 @@ uint32_t llama_memory_hybrid_iswa::graph_extra_entries() const {
      return mem_attn->graph_extra_entries();
  }
  
@@ -1209,7 +1209,7 @@ index 716b25116..9095cccf7 100644
      mem_attn->state_write(io, seq_id, flags);
      mem_recr->state_write(io, seq_id, flags);
 diff --git a/src/llama-memory-hybrid-iswa.h b/src/llama-memory-hybrid-iswa.h
-index a8026ba8f..0b3f1ec79 100644
+index 482fb5ee7..dd56ea239 100644
 --- a/src/llama-memory-hybrid-iswa.h
 +++ b/src/llama-memory-hybrid-iswa.h
 @@ -78,6 +78,7 @@ public:
@@ -1221,10 +1221,10 @@ index a8026ba8f..0b3f1ec79 100644
  
      //
 diff --git a/src/llama-memory-hybrid.cpp b/src/llama-memory-hybrid.cpp
-index 1881dc1d1..11e9c58f4 100644
+index b9443c04c..ceccb4949 100644
 --- a/src/llama-memory-hybrid.cpp
 +++ b/src/llama-memory-hybrid.cpp
-@@ -208,6 +208,10 @@ uint32_t llama_memory_hybrid::graph_extra_entries() const {
+@@ -206,6 +206,10 @@ uint32_t llama_memory_hybrid::graph_extra_entries() const {
      return mem_attn->graph_extra_entries();
  }
  
@@ -1236,10 +1236,10 @@ index 1881dc1d1..11e9c58f4 100644
      mem_attn->state_write(io, seq_id, flags);
      mem_recr->state_write(io, seq_id, flags);
 diff --git a/src/llama-memory-hybrid.h b/src/llama-memory-hybrid.h
-index f44fc4f0c..4f9ba5f18 100644
+index b4ec922f8..a09e04cad 100644
 --- a/src/llama-memory-hybrid.h
 +++ b/src/llama-memory-hybrid.h
-@@ -85,6 +85,7 @@ public:
+@@ -84,6 +84,7 @@ public:
      // state write/load
  
      void state_write(llama_io_write_i & io, llama_seq_id seq_id = -1, llama_state_seq_flags flags = 0) const override;
@@ -1248,10 +1248,10 @@ index f44fc4f0c..4f9ba5f18 100644
  
      //
 diff --git a/src/llama-memory-recurrent.cpp b/src/llama-memory-recurrent.cpp
-index c64f9544a..383272d0e 100644
+index 1b95c415c..c46c7c778 100644
 --- a/src/llama-memory-recurrent.cpp
 +++ b/src/llama-memory-recurrent.cpp
-@@ -1027,6 +1027,24 @@ size_t llama_memory_recurrent::size_p_bytes() const {
+@@ -1058,6 +1058,24 @@ size_t llama_memory_recurrent::size_p_bytes() const {
      return size_p_bytes;
  }
  
@@ -1277,10 +1277,10 @@ index c64f9544a..383272d0e 100644
      GGML_UNUSED(flags);
  
 diff --git a/src/llama-memory-recurrent.h b/src/llama-memory-recurrent.h
-index 2cfdaee63..a4b1e28cf 100644
+index b8bb76cba..a4494c47e 100644
 --- a/src/llama-memory-recurrent.h
 +++ b/src/llama-memory-recurrent.h
-@@ -69,6 +69,7 @@ public:
+@@ -78,6 +78,7 @@ public:
      // state write/load
  
      void state_write(llama_io_write_i & io, llama_seq_id seq_id = -1, llama_state_seq_flags flags = 0) const override;
@@ -1289,10 +1289,10 @@ index 2cfdaee63..a4b1e28cf 100644
  
      uint32_t head = 0; // the location where the batch will be placed in the cache (see find_slot())
 diff --git a/src/llama-memory.h b/src/llama-memory.h
-index 6b32ca1ff..f0dff3aa9 100644
+index 44e84ca16..1f0073b81 100644
 --- a/src/llama-memory.h
 +++ b/src/llama-memory.h
-@@ -192,6 +192,10 @@ struct llama_memory_i {
+@@ -198,6 +198,10 @@ struct llama_memory_i {
      //
  
      virtual void state_write(llama_io_write_i & io, llama_seq_id seq_id = -1, llama_state_seq_flags flags = 0) const = 0;

@@ -1,0 +1,21 @@
+diff --git a/tools/server/server-common.cpp b/tools/server/server-common.cpp
+index a30d9d67f..9d0221230 100644
+--- a/tools/server/server-common.cpp
++++ b/tools/server/server-common.cpp
+@@ -1913,6 +1913,16 @@ json oaicompat_chat_params_parse(
+         && !inputs.messages.back().tool_calls.empty()) {
+         throw std::invalid_argument("Cannot continue an assistant message that contains tool calls.");
+     }
++    // an empty final assistant message would be continued as nothing: the prompt would end after the previous turn with no
++    // assistant header at all, so reject it like the case above; FRANK_ALL=0 keeps the upstream rendering
++    static const bool reject_empty_continue = [] { const char * a = getenv("FRANK_ALL"); return !(a != nullptr && a[0] == '0' && a[1] == '\0'); }();
++    if (reject_empty_continue
++        && inputs.continue_final_message != COMMON_CHAT_CONTINUATION_NONE
++        && !inputs.messages.empty()
++        && inputs.messages.back().role == "assistant"
++        && inputs.messages.back().empty()) {
++        throw std::invalid_argument("Cannot continue an empty assistant message.");
++    }
+     inputs.reasoning_format = opt.reasoning_format;
+     if (body.contains("reasoning_format")) {
+         inputs.reasoning_format = common_reasoning_format_from_name(body.at("reasoning_format").get<std::string>());

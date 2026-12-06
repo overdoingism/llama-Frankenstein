@@ -3,6 +3,53 @@
 Every update of this repository, newest first.  The short table is in the [README](README.md#history).  Written with
 Claude (AI).
 
+## 2026-12-07: rdna-boosts r440, X2 for MoE models, C0001-C0004
+
+Version `2026120704`.  On rdna-boosts `v18-81a22ceb7-r440` (the same llama.cpp `81a22ceb7` as r415): J1 v6.1, J2 v17.2 (part a)
+and v17 (part b), J3 v7.3, J4 v1, J5 v4, J6 v13, J7 v3.3, FW1 v6, C0001-C0004 v1, X2 v1, with frankenstein-wmma `409c9fe` as
+before.  A major update: the first group for MoE models, and Qwen4-35B-A3B in [Performance](README.md#performance).
+
+- r416-r440 are twenty-five releases.  For this set the ones that matter: r417 leaves the Gated DeltaNet rollback to its
+  replay engine alone (the snapshot engine and the per-slot rollback windows of the convolution state removed), r420 brings
+  the Qwen4 model family (qwen4exp: hyper-connections, sparse attention, the per-layer n-gram table, MTP), and r437 / r438
+  restore the convolution-state rollback windows for the models that still roll back by snapshot.  Most others are for
+  other hardware and models (the MoE expert store on unified memory, Inkling 2 and gemma4 decode fusions, the low-rank
+  hyper-connection path).
+- J2 v17.1 (part a): a replay of the rollback engine runs its prefill on rdna-boosts' bf16 chunked kernel, which starts
+  from the replayed state.
+- J2 v17.2 (part a): the Gated DeltaNet convolution's prefill form (the normalized q / k written over its own output) is
+  chosen inside the direct convolution, so the caller r437 added for the replay engine's graph takes it as well, and only for
+  an input that is one tensor (Qwen4-35B-A3B's merged projection takes rdna-boosts' kernel).  The sizes of the convolution's
+  match and arguments are checked at compile time.  Without it that caller reached the convolution with the prefill form's
+  outputs unset, and the GPU faulted at the first prefill on the replay engine (J3's anchors off, `FRANK_ALL=0`, or
+  Qwen4-35B-A3B); no published version had it.
+- J3 v7.2 / v7.3: J3's Gated DeltaNet verification keeps its two state planes and reads the convolution state's rollback
+  windows, which r417 removed; J3 restores them with the slot order built once per graph and device.  r437 / r438 restored the
+  same windows upstream with the order built per layer; J3 keeps its own (the same values, three graph nodes fewer per
+  convolution layer).
+- J5 v4: with an MTP draft (a model's own MTP layer, as Qwen4's) the draft reads the target's hidden rows in place from a
+  device buffer: rdna-boosts' `LLAMA_MTP_DEV_ROWS`, on by default here.
+- J6 v13: the GPU-resident loop runs only with a DFlash2 draft model.  With an MTP draft the host path is faster (Qwen4-35B-A3B:
+  about 3 % per step); with n-gram drafts alone or no draft model it stays off as well.  `FRANK_STEP_LOOP=1` still
+  forces it.
+- C0001-C0004, new: three defaults of code that is not ours set to the values the measurements use, and one server check
+  ([STRUCTURE.md](STRUCTURE.md#c0001-c0004-defaults-and-one-server-check)).  C0001: ROCm's `HSA_USERPTR_FOR_PAGED_MEM=0` on
+  Linux, so the README's command no longer sets it.  C0002: the HIP compute-buffer margin 5 % (rdna-boosts: 10 %).  C0003:
+  llama-server's prefill duty off (rdna-boosts: 16).  C0004: a request to continue an empty final assistant message gets 400;
+  upstream rendered it with no assistant header, and Qwen4-35B-A3B then ended its answer at the first token.  `FRANK_ALL=0`
+  keeps rdna-boosts' behavior.
+- X2 v1, new: the routed experts' Q4_K / Q5_K / Q6_K prefill matmuls of a MoE model in f16, in place of the q8_1
+  activations and rdna-boosts' routed MMQ kernel ([STRUCTURE.md](STRUCTURE.md#x2-moe-prefill-the-routed-experts-matmuls-in-f16)).
+  Qwen4-35B-A3B UD-Q4_K_XL: prefill +6.2 % at 32K and +5.6 % at 8K against `FRANK_X2F=0`, decode unchanged.  The values
+  move toward an f32 product (NMSE against it 1.3e-7 to 5.1e-7, MMQ's 0.9e-4 to 4.7e-4); the KLD against a build with the
+  routed products in f32 is at the run-to-run floor, as MMQ's.
+- Performance: Qwen4-35B-A3B UD-Q4_K_XL added: prefill 4549 / 4256 t/s and decode 108.1 / 99.4 t/s at 8K / 32K.  The Qwen3.8-27B numbers are those of 2026-11-30, not measured again.
+- Checked: on Qwen3.8-27B UD-Q4_K_XL the 22 server requests give the same text as `2026120414`, step by step through the
+  unpublished builds in between; against the last of them, a full retest's decode runs at 8K and 110K and its 48K greedy
+  runs give the same tokens and log-probs.  With every patch off the build gives stock r440's text on Qwen3.8-27B and on
+  Qwen4-35B-A3B.  One retest item failed on stock r440 itself: Qwen4-35B-A3B with four requests at once turned one greedy
+  continuation into a repeated word; the patched build's three rounds did not.
+
 ## 2026-12-04: FW1 v6, a crash on MoE models fixed
 
 Version `2026120414`.  J1-J7 unchanged; FW1 v6.

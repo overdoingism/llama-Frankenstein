@@ -1,0 +1,15 @@
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 79764b1ac..2d3da3847 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -1276,7 +1276,9 @@ private:
+     const int32_t prefill_duty = [] {
+         const char * e = getenv("LLAMA_SERVER_PREFILL_DUTY");
+         if (e == nullptr) {
+-            return 16; // default ON: the bound above is what makes it safe on every shape
++            // default off here (rdna-boosts: 16): a 32K prompt next to a decoding slot took 80 % longer with 16; FRANK_ALL=0: 16
++            const char * a = getenv("FRANK_ALL");
++            return a != nullptr && a[0] == '0' && a[1] == '\0' ? 16 : 0;
+         }
+         const int v = atoi(e);
+         return v < 2 ? 0 : (v > 1024 ? 1024 : v);

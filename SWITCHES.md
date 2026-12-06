@@ -64,12 +64,13 @@ and their KLD: [STRUCTURE.md](STRUCTURE.md#lossy-parts).
 | `FRANK_SPEC_ALIGN_CUT`<br>(default on) | `1`, `0` | The cut to the shortest draft, and the raise of DFlash2's width to a draft another drafter already made, which it relies on.  `0`: unequal drafts are left to the ubatch split, as in the release. |
 | `FRANK_SPEC_NGRAM_PROMPT_ONLY`<br>(default on) | `1`, `0` | Only with `ngram-mod`.  Each sequence looks up n-gram drafts only in its current prompt, in its own table with a key check; generated tokens are not added.  With it, `--spec-ngram-mod-n-min` defaults to 1 (any draft the table gives is used).  `0`: upstream's shared table without the check (and its n-min default). |
 | `FRANK_SPEC_LENIENCE`<br>(opt-in, default `1` = exact) | a number between 0 and 1 | **Lossy.**  With sampled drafts (llama.cpp's own `--spec-draft-sampling probabilistic`) and a request temperature above 0, a drafted token is accepted with probability min(1, p / (l·q)) instead of min(1, p / q); the rest of the verification is unchanged, so no token becomes more than 1/l times as likely as under the model.  The request field `frank_spec_lenience` sets it per request.  No effect at temperature 0 or with greedy drafts.  What `0.8663` did to speed and quality: [STRUCTURE.md](STRUCTURE.md#lossy-parts). |
+| `LLAMA_MTP_DEV_ROWS`<br>(rdna-boosts'; default on here, J5 v4) | `1`, `0` | With an MTP draft (a model's own MTP layer, as Qwen4's): the draft reads the target's hidden rows in place from a device buffer instead of from a copy read back to the host.  `0` or `FRANK_ALL=0`: the host copy, rdna-boosts' default.  The startup log says which (`target h rows on the device: yes`). |
 
 ### J6 step issue
 
 | variable | values | what it does |
 |---|---|---|
-| `FRANK_STEP_LOOP`<br>(default on with one GPU, a ROCm one; off with several GPUs) | `1`, `0` | The GPU-resident speculative loop: with a draft model, each step's sampling, draft acceptance (with the reasoning guard, lenience and the Gated DeltaNet verification), the next input and the KQ mask are made on the device, and the steps replay captured graphs.  Per step 5.7-5.9% faster at 8K and 110K on Linux, 6.2-7.7% at 8K-110K on Windows.  Greedy output is the same as on the host path; at temperature > 0 a token can change, as it can between two host-path runs.  With several GPUs it is untested, so it stays off unless you set `1`.  It needs some VRAM outside `--fit` (0.13 GiB with the mapped token embedding, 0.95 GiB without, on Qwen3.8-27B). |
+| `FRANK_STEP_LOOP`<br>(default on with one GPU, a ROCm one, and a DFlash2 draft model; off with several GPUs) | `1`, `0` | The GPU-resident speculative loop: with a DFlash2 draft model (from J6 v13; with an MTP draft, n-gram drafts alone or no draft model it stays off unless set to `1`), each step's sampling, draft acceptance (with the reasoning guard, lenience and the Gated DeltaNet verification), the next input and the KQ mask are made on the device, and the steps replay captured graphs.  Per step 5.7-5.9% faster at 8K and 110K on Linux, 6.2-7.7% at 8K-110K on Windows.  Greedy output is the same as on the host path; at temperature > 0 a token can change, as it can between two host-path runs.  With several GPUs it is untested, so it stays off unless you set `1`.  It needs some VRAM outside `--fit` (0.13 GiB with the mapped token embedding, 0.95 GiB without, on Qwen3.8-27B). |
 | `FRANK_STEP_LOOP_SEQ2`<br>(default on) | `1`, `0` | With the loop: two sequences are verified in one step. |
 | `FRANK_STEP_CHECK`<br>(default on) | `1`, `0` | With the loop: the host checks every step it reads back: the position moved by the tokens emitted, the last token, the recurrent state's parity, rows and cell; for a greedy sequence without a reasoning-guard replacement also that the emitted tokens are the target's and the step ended at the first draft that differs.  A mismatch is logged (`... the loop issues no more steps`), the loop issues no more steps and the host path takes over.  Same output and speed. |
 | `FRANK_DEVICE_INPUT_MAPPED`<br>(default on) | `1`, `0` | With the loop: the token embedding stays in pinned host memory that the GPU reads in place, so its lookup runs in the GPU graph without a VRAM copy (0.66 GiB less VRAM on Qwen3.8-27B).  Same bytes.  A tied embedding (a model without an output weight, such as Gemma 4) is not mapped: it stays in VRAM as the output layer, one copy for both. |
@@ -94,6 +95,24 @@ it the two switches do nothing.
 |---|---|---|
 | `FRANK_KQ_BLAS_EXT_FRAG`<br>(default on with one gfx1201 and K1 `fp8`) | `1`, `0` | K1 `fp8`'s GEMMs (and, from FW1 v2, M4's) on frankenstein-wmma's fp8 kernel, the weights (converted at each prefill, as before) and the activations written in its fragment layout, so its main loop reads them without LDS.  The same bits as hipBLASLt.  From FW1 v5 it takes every such GEMM without asking hipBLASLt; where hipBLASLt would split K, the split-K kernel (`frank_v2_gsu.co`) does the same split in one launch (the log names each such shape once; without that kernel those shapes stay on hipBLASLt).  Before v5 it took only the shapes where hipBLASLt itself would run one of the solutions the kernel reproduces, in one piece.  Prefill +2.6 to +2.9 % with `FRANK_KQ_BLAS_EXT_GLU` (UD-Q4_K_XL, 8K / 32K / 110K).  `0`: hipBLASLt for every K1 GEMM. |
 | `FRANK_KQ_BLAS_EXT_GLU`<br>(default on with `FRANK_KQ_BLAS_EXT_FRAG`) | `1`, `0` | A SwiGLU FFN's gate and up matmuls and the GLU as one GEMM (gate and up rows interleaved), whose last step writes the GLU output and the down projection's channel maxima: the same bits as the two GEMMs and the GLU kernel, and one GEMM output less to write and read.  With MXFP4 gate and up (M4, FW1 v2) the channel maxima also give the down projection's batch maximum, so that pass is left out (the same scale).  `0`: off. |
+
+### C0001-C0004 defaults and one server check
+
+Three defaults of code that is not ours, set to the values the measurements use, and one server check.  Each variable set
+by you wins; `FRANK_ALL=0` keeps rdna-boosts' default for the variable you leave unset, and its behavior for C0004.
+
+| variable | values | what it does |
+|---|---|---|
+| `HSA_USERPTR_FOR_PAGED_MEM`<br>(ROCm's; `0` by default here on Linux, C0001) | `0`, `1` | Set before the runtime starts.  `0`: pinned host buffers are allocated by the driver and stay put, so swapping or compaction no longer stops the process's GPU queues ([README](README.md#run-and-switches)).  Not on Windows. |
+| `GGML_COMPUTE_BUFFER_MARGIN_PCT`<br>(rdna-boosts'; `5` by default here, C0002) | a percentage | The margin added to the HIP compute buffer (rdna-boosts: 10). |
+| `LLAMA_SERVER_PREFILL_DUTY`<br>(rdna-boosts'; `1` by default here, C0003) | `1` = off, a number | rdna-boosts' prefill duty: how much a prompt yields to slots that are decoding (rdna-boosts: 16).  With 16 a 32K prompt next to a decoding slot took 80 % longer; with `1` it runs at full speed and the decoding slot waits. |
+| (none; C0004) | | A request to continue an empty final assistant message is rejected with 400, as one with tool calls is.  `FRANK_ALL=0`: rendered as upstream (the prompt then ends with no assistant header). |
+
+### X2 MoE prefill
+
+| variable | values | what it does |
+|---|---|---|
+| `FRANK_X2F`<br>(default on with one GPU, an RDNA4 one; off with several GPUs) | `1`, `0` | On a MoE model, the routed experts' Q4_K / Q5_K / Q6_K prefill matmuls on one kernel in f16 (weights dequantized in registers, f32 activations rounded once to f16, f16 WMMA with f32 sums), in place of the q8_1 quantization and rdna-boosts' routed MMQ kernel.  Changes values, toward an f32 product.  Other types, the fused SwiGLU path and experts in host memory stay on MMQ.  `0` or `FRANK_ALL=0`: rdna-boosts' MMQ. |
 
 ## Turning everything off
 
@@ -196,5 +215,5 @@ warns when the old one is set.
 | `GGML_CUDA_GRID_STALL_PAD` | rdna-boosts: the empty blocks against the gfx1201 grid stall (on); J3 adds one on mmvk. |
 | `HIPBLASLT_TENSILE_LIBPATH` | hipBLASLt's own: where its kernels are.  Not needed when they are where hipBLASLt looks (on Windows, a `gfx1201` folder next to `llama-server.exe`): [BUILD.md](BUILD.md#pitfalls). |
 | `HIP_VISIBLE_DEVICES` | HIP's own: which GPUs the program sees.  K1's default needs every visible GPU to be a gfx1201, J3's int2 draft head and J6's loop one GPU ([README](README.md#run-and-switches)). |
-| `HSA_USERPTR_FOR_PAGED_MEM` | ROCm's own, Linux.  We set it to `0`: ROCm then allocates pinned host memory (`hipHostMalloc`, the `ROCm_Host` buffers) through the driver instead of as pageable pages registered with the GPU, which the kernel may swap out or move, stopping every GPU queue of the process until the page is back.  See the [README](README.md#run-and-switches).  Not needed on Windows. |
+| `HSA_USERPTR_FOR_PAGED_MEM` | ROCm's own, Linux.  C0001 sets it to `0` by default ([above](#c0001-c0004-defaults-and-one-server-check)): ROCm then allocates pinned host memory (`hipHostMalloc`, the `ROCm_Host` buffers) through the driver instead of as pageable pages registered with the GPU, which the kernel may swap out or move, stopping every GPU queue of the process until the page is back.  See the [README](README.md#run-and-switches).  Not needed on Windows. |
 

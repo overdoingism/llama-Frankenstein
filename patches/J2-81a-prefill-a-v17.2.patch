@@ -1,8 +1,8 @@
 diff --git a/common/common.cpp b/common/common.cpp
-index dad73313d..fff4e6926 100644
+index 0ce2b2057..c06ba43b6 100644
 --- a/common/common.cpp
 +++ b/common/common.cpp
-@@ -1977,6 +1977,44 @@ common_init_result_ptr common_init_from_params(common_params & params, bool mode
+@@ -1998,6 +1998,44 @@ common_init_result_ptr common_init_from_params(common_params & params, bool mode
          }
          llama_memory_clear(llama_get_memory(lctx), true);
          llama_synchronize(lctx);
@@ -48,7 +48,7 @@ index dad73313d..fff4e6926 100644
  
          // reset samplers to reset RNG state after warmup to the seeded state
 diff --git a/common/speculative.cpp b/common/speculative.cpp
-index c6378c466..ebd1e2619 100644
+index b18eb27f9..6137ade4b 100644
 --- a/common/speculative.cpp
 +++ b/common/speculative.cpp
 @@ -3751,6 +3751,19 @@ common_params common_base_params_to_speculative(const common_params & params) {
@@ -123,7 +123,7 @@ index 44c6bd1c8..71a9de828 100644
  
  // Returns whether the Fast Walsh-Hadamard transform could be used.  q8_1: also write dst as Q8_1 blocks there
 diff --git a/ggml/src/ggml-cuda/gated_delta_net.cu b/ggml/src/ggml-cuda/gated_delta_net.cu
-index b7324894e..ccdd8f6b4 100644
+index 167240f46..1173557ba 100644
 --- a/ggml/src/ggml-cuda/gated_delta_net.cu
 +++ b/ggml/src/ggml-cuda/gated_delta_net.cu
 @@ -1,6 +1,8 @@
@@ -201,17 +201,21 @@ index b7324894e..ccdd8f6b4 100644
      ggml_tensor * src_q     = dst->src[0];
      ggml_tensor * src_k     = dst->src[1];
      ggml_tensor * src_v     = dst->src[2];
-@@ -648,7 +706,35 @@ static void ggml_cuda_op_gated_delta_net_impl(
+@@ -659,8 +717,38 @@ static void ggml_cuda_op_gated_delta_net_impl(
                  const bool want_bf16_c = bf16_rdna_c && S_v == 128 && bf16_env_on;
                  if (want_bf16_c) {
                      if (GGML_CUDA_CC_IS_RDNA4(cc_c)) {
--                        return ggml_cuda_op_gated_delta_net_chunked_bf16(ctx, dst, state_d_ext, n_tokens_limit);
-+                        if (!ggml_cuda_gdn_own_on()) {   // FRANK_GDN_OWN=0: the bf16 chunked kernel, on f32 rows
+-                        return ggml_cuda_op_gated_delta_net_chunked_bf16(ctx, dst, state_d_ext, n_tokens_limit,
+-                                replay_chunk ? state_d_ext : nullptr);
++                        // FRANK_GDN_OWN=0, or a replay op (it starts from the replayed state, state_in, which the own
++                        // kernel does not read: it starts from the cache rows): the bf16 chunked kernel, on f32 rows
++                        if (!ggml_cuda_gdn_own_on() || replay_chunk) {
 +                            if (use16) {
 +                                ggml_cuda_gdn_conv_widen_rows(ctx, rinfo.y, rinfo.C, rinfo.head16);
 +                                use16 = false;
 +                            }
-+                            return ggml_cuda_op_gated_delta_net_chunked_bf16(ctx, dst, state_d_ext, n_tokens_limit);
++                            return ggml_cuda_op_gated_delta_net_chunked_bf16(ctx, dst, state_d_ext, n_tokens_limit,
++                                    replay_chunk ? state_d_ext : nullptr);
 +                        }
 +                        // the own chunked WMMA kernel (gdn-chunked-wmma.cu)
 +                        if (use16) {   // BigOne 6e: the head rows as the conv's bf16
@@ -236,9 +240,9 @@ index b7324894e..ccdd8f6b4 100644
 +                        }
 +                        return ggml_cuda_op_gdn_chunked_wmma(ctx, dst, state_d_ext, n_tokens_limit);
                      }
-                     return ggml_cuda_op_gated_delta_net_chunked_bf16_gfx11(ctx, dst, state_d_ext, n_tokens_limit);
-                 }
-@@ -730,6 +816,12 @@ static void ggml_cuda_op_gated_delta_net_impl(
+                     return ggml_cuda_op_gated_delta_net_chunked_bf16_gfx11(ctx, dst, state_d_ext, n_tokens_limit,
+                             replay_chunk ? state_d_ext : nullptr);
+@@ -746,6 +834,12 @@ static void ggml_cuda_op_gated_delta_net_impl(
          }
      }
  
@@ -1157,7 +1161,7 @@ index 000000000..346bac60b
 +bool ggml_cuda_op_gdn_chunked_wmma(ggml_backend_cuda_context & ctx, ggml_tensor * dst, float * state_d_ext,
 +                                   int64_t n_tokens_limit, const ggml_cuda_gdn_bf16_in * in16 = nullptr);
 diff --git a/ggml/src/ggml-cuda/gdn-conv.cu b/ggml/src/ggml-cuda/gdn-conv.cu
-index e4d901430..ef7c94388 100644
+index 8dd81e4c4..d92c6d54e 100644
 --- a/ggml/src/ggml-cuda/gdn-conv.cu
 +++ b/ggml/src/ggml-cuda/gdn-conv.cu
 @@ -2,8 +2,12 @@
@@ -1339,11 +1343,35 @@ index e4d901430..ef7c94388 100644
  // byte span of a (possibly strided) tensor
  static void gdn_conv_span(const ggml_tensor * t, uintptr_t & lo, uintptr_t & hi) {
      lo = (uintptr_t) t->data;
-@@ -400,6 +556,93 @@ void ggml_cuda_gdn_conv_direct(ggml_backend_cuda_context & ctx, const ggml_cuda_
+@@ -378,7 +534,16 @@ void ggml_cuda_gdn_conv_write_tail(ggml_backend_cuda_context & ctx, const ggml_c
      CUDA_CHECK(cudaGetLastError());
  }
  
++static void gdn_conv_norm_wave(ggml_backend_cuda_context & ctx, const ggml_cuda_gdn_conv_match & m, const gdn_conv_norm_args & na);
++
+ void ggml_cuda_gdn_conv_direct(ggml_backend_cuda_context & ctx, const ggml_cuda_gdn_conv_match & m, const gdn_conv_norm_args * norm) {
++    // BigOne 6e: gdn_conv_norm_match chose the prefill form (norm->gdn set; no SCALE outputs to write).  Every caller hands the
++    // matcher's args over here, so the form is taken in this one place, whichever graph shape (and caller) matched.
++    if (norm != nullptr && norm->gdn != nullptr) {
++        gdn_conv_norm_wave(ctx, m, *norm);
++        return;
++    }
++    GGML_ASSERT(norm == nullptr || (norm->dst0 != nullptr && norm->dst1 != nullptr));
+     static bool dbg = getenv("GGML_CUDA_CONV_DEBUG") != nullptr;
+     if (dbg) { fprintf(stderr, "GDN_CONV_DIRECT C=%lld T=%lld tail_from=%lld silu=%d snap=%d n_snap=%d\n", (long long) m.C, (long long) m.T, (long long) m.tail_from, (int) m.silu, (int) m.snap, m.n_snap); dbg = false; }
+     constexpr int TT = 128;
+@@ -414,6 +579,100 @@ void ggml_cuda_gdn_conv_direct(ggml_backend_cuda_context & ctx, const ggml_cuda_
+     CUDA_CHECK(cudaGetLastError());
+ }
+ 
++// The prefill form reads the match and its args field by field and takes only what gdn_conv_norm_match lets through (x
++// contiguous: xs == C; the state no deferred gather; T > 16).  When either struct grows, a field it does not honour may have
++// come with it: check the wave kernel and the matcher against it, then update the sizes here.
++static_assert(sizeof(ggml_cuda_gdn_conv_match) == 224, "ggml_cuda_gdn_conv_match changed: check gdn_conv_norm_wave and the in-place test of gdn_conv_norm_match");
++static_assert(sizeof(gdn_conv_norm_args) == 48, "gdn_conv_norm_args changed: check gdn_conv_norm_wave and ggml_cuda_gdn_conv_direct");
++
 +static void gdn_conv_norm_wave(ggml_backend_cuda_context & ctx, const ggml_cuda_gdn_conv_match & m, const gdn_conv_norm_args & na) {
++    GGML_ASSERT(na.gdn != nullptr && m.xs == m.C && m.T > 16);
 +    constexpr int TT = 64;
 +    {
 +        const ggml_tensor * root = m.state;
@@ -1433,7 +1461,7 @@ index e4d901430..ef7c94388 100644
  static bool gdn_conv_noop_op(const ggml_tensor * t) {
      return t->op == GGML_OP_VIEW || t->op == GGML_OP_RESHAPE || t->op == GGML_OP_PERMUTE || t->op == GGML_OP_TRANSPOSE ||
             t->op == GGML_OP_NONE;
-@@ -428,28 +671,57 @@ static bool gdn_conv_norm_one(const ggml_cgraph * cgraph, int j, const ggml_cuda
+@@ -442,28 +701,59 @@ static bool gdn_conv_norm_one(const ggml_cgraph * cgraph, int j, const ggml_cuda
  
  // The q / k l2 norm pair right after the conv (only no-op nodes between): the direct kernel also writes both normalized
  // outputs.  Returns the index of the second SCALE, -1 when the pattern is not there.  GGML_CUDA_FUSE_GDN_CONV_NORM=0: off.
@@ -1485,7 +1513,9 @@ index e4d901430..ef7c94388 100644
 +    }
 +    // BigOne 6e: at prefill the normalized q / k go over the conv output and the GATED_DELTA_NET reads them there
 +    static const bool inplace = [] { const char * e = getenv("FRANK_GDN_CONV_NORM_INPLACE"); return e == nullptr || atoi(e) != 0; }();
-+    if (inplace && m.T > 16 && m.C % 128 == 0) {
++    // only x as one [C, T] tensor (row stride C): the wave kernel reads it so; a row view of a wider projection (xs > C, the
++    // merged qkv + z GEMV) takes the direct kernel below
++    if (inplace && m.T > 16 && m.C % 128 == 0 && m.xs == m.C) {
 +        if (const ggml_tensor * gdn = gdn_conv_qk_consumer(cgraph, j + 1, j2 + 1, nk, m.T)) {
 +            na.gdn = gdn; na.nk = (int) nk; na.eps = eps0; na.scale_out = sc0;
 +            // ... and its first rows as bf16 when only the own chunked kernel reads them (FRANK_GDN_BF16_IN=0: off)
@@ -1498,7 +1528,7 @@ index e4d901430..ef7c94388 100644
          }
      }
      // the SCALE outputs are written while the conv still reads x / state / w straight from their buffers; the allocator
-@@ -474,7 +746,7 @@ static int gdn_conv_norm_match(const ggml_cgraph * cgraph, const ggml_cuda_gdn_c
+@@ -488,7 +778,7 @@ static int gdn_conv_norm_match(const ggml_cgraph * cgraph, const ggml_cuda_gdn_c
      }
      for (const ggml_tensor * d : { cgraph->nodes[j + 1], cgraph->nodes[j2 + 1] }) {
          for (const ggml_tensor * src : { m.x, m.state, m.w, (const ggml_tensor *) m.conv_out }) {
@@ -1507,24 +1537,11 @@ index e4d901430..ef7c94388 100644
          }
      }
      na.dst0 = (float *) cgraph->nodes[j + 1]->data;
-@@ -530,7 +802,11 @@ int ggml_cuda_gdn_conv_try_fuse(ggml_backend_cuda_context & ctx, const ggml_cgra
-         gdn_conv_norm_args na;
-         const int last = gdn_conv_norm_match(cgraph, gm, na, &ctx);
-         if (last > 0) {
--            ggml_cuda_gdn_conv_direct(ctx, gm, &na);
-+            if (na.gdn != nullptr) {
-+                gdn_conv_norm_wave(ctx, gm, na);
-+            } else {
-+                ggml_cuda_gdn_conv_direct(ctx, gm, &na);
-+            }
-             return last - i;
-         }
-         ggml_cuda_gdn_conv_direct(ctx, gm);
 diff --git a/ggml/src/ggml-cuda/gdn-conv.cuh b/ggml/src/ggml-cuda/gdn-conv.cuh
-index dcfad68c6..42391e75e 100644
+index a40f73f4f..f65bef7a9 100644
 --- a/ggml/src/ggml-cuda/gdn-conv.cuh
 +++ b/ggml/src/ggml-cuda/gdn-conv.cuh
-@@ -25,3 +25,18 @@ struct gdn_conv_norm_args;
+@@ -28,3 +28,18 @@ struct gdn_conv_norm_args;
  void ggml_cuda_gdn_conv_direct(ggml_backend_cuda_context & ctx, const ggml_cuda_gdn_conv_match & m, const gdn_conv_norm_args * norm = nullptr);
  int  ggml_cuda_gdn_conv_try_fuse(ggml_backend_cuda_context & ctx, const ggml_cgraph * cgraph, int i);
  int  ggml_cuda_gdn_conv_snap_try_fuse(const ggml_cgraph * cgraph, int i);
@@ -1544,10 +1561,10 @@ index dcfad68c6..42391e75e 100644
 +// (the n_head its dispatch would choose), 0 when it may read any of them as f32
 +int64_t ggml_cuda_gdn_bf16_head(const ggml_tensor * gdn);
 diff --git a/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu b/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
-index 651b093d0..cbdc535bc 100644
+index b7768ea8e..7300cb85f 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
-@@ -9,6 +9,7 @@
+@@ -11,6 +11,7 @@
  #include "ggml-cuda/allreduce.cuh"
  #include "ggml-cuda/common.cuh"
  #include "ggml-cuda/graph.cuh"       // ggml_cuda_stream_context / ggml_cuda_graph (moved out of common.cuh)
@@ -1555,7 +1572,7 @@ index 651b093d0..cbdc535bc 100644
  #include "ggml-cuda/acc.cuh"
  #include "ggml-cuda/add-id.cuh"
  #include "ggml-cuda/arange.cuh"
-@@ -1020,6 +1021,95 @@ static bool ggml_cuda_should_fuse_rms_norm_mul_rope_fwht(const ggml_cgraph * cgr
+@@ -1022,6 +1023,95 @@ static bool ggml_cuda_should_fuse_rms_norm_mul_rope_fwht(const ggml_cgraph * cgr
  static bool ggml_cuda_can_fuse(const struct ggml_cgraph * cgraph, int node_idx, std::initializer_list<enum ggml_op> ops,
                                 std::initializer_list<enum ggml_unary_op> unary_ops);
  
@@ -1651,7 +1668,7 @@ index 651b093d0..cbdc535bc 100644
  // ROPE alone (no Q / K norm, e.g. Llama) followed by the quantized-KV rotation: ROPE, RESHAPE, Hadamard MUL_MAT at i run as
  // one rms_norm_mul_rope_f32<.., no_norm> launch writing the rotated rows (Q: returns 2), and for K also the RESHAPE, VIEW,
  // cache SET_ROWS that follow (returns 5), with the V row's VIEW, cache SET_ROWS after that when allow_v (returns 7).  The
-@@ -1979,7 +2069,8 @@ static void ggml_cuda_count_uses3(const ggml_cgraph * cgraph, const ggml_tensor
+@@ -2041,7 +2131,8 @@ static void ggml_cuda_count_uses3(const ggml_cgraph * cgraph, const ggml_tensor
  
  // CONT(view) -> UNARY -> MUL -> decode matmul (the qwen4exp attention output gate: the gate half of each Q head):
  // the gate -> Q8_1 kernel reads the row-strided view itself, so the CONT launches nothing.  The CONT is an exact
@@ -1661,7 +1678,7 @@ index 651b093d0..cbdc535bc 100644
  static int ggml_cuda_cont_gate_q8_1_try_fuse(ggml_backend_cuda_context * cuda_ctx, const ggml_cgraph * cgraph, int i) {
      static const bool fuse = [] { const char * e = getenv("GGML_CUDA_FUSE_CONT_GATE_Q8_1"); return e == nullptr || atoi(e) != 0; }();
      const ggml_tensor * c = cgraph->nodes[i];
-@@ -2004,7 +2095,19 @@ static int ggml_cuda_cont_gate_q8_1_try_fuse(ggml_backend_cuda_context * cuda_ct
+@@ -2066,7 +2157,19 @@ static int ggml_cuda_cont_gate_q8_1_try_fuse(ggml_backend_cuda_context * cuda_ct
      }
      const ggml_tensor * mm = ggml_cuda_find_mul_q8_1_matmul(cgraph, i + 2, mul);
      if (mm == nullptr) {
@@ -1682,7 +1699,7 @@ index 651b093d0..cbdc535bc 100644
      }
      ggml_cuda_op_unary_mul_q8_1(*cuda_ctx, un, mul, mm, v);
      return cgraph->nodes[i + 3] == mm ? 2 : 3;
-@@ -3062,6 +3165,9 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+@@ -3384,6 +3487,9 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
      }
      // MoE down + weighted reduction fold (owned by moe-weighted-reduction.cu): arms the down MUL_MAT_ID, fuses no node
      ggml_cuda_mwr_fold_mark(*cuda_ctx, cgraph, i);
@@ -1692,7 +1709,7 @@ index 651b093d0..cbdc535bc 100644
      // a skipped GDN norm whose gate node was passed (taken by another fusion) or left in an earlier graph
      if (cuda_ctx->gdn_norm_pending != nullptr && (i == 0 || i > cuda_ctx->gdn_norm_gate_at)) {
          GGML_ABORT("GDN norm %s was skipped but its gate node was never reached", cuda_ctx->gdn_norm_pending->name);
-@@ -3087,6 +3193,16 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+@@ -3409,6 +3515,16 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
      if (cuda_ctx->gdn_norm_pending != nullptr && i < cuda_ctx->gdn_norm_gate_at) {
          return 0;
      }
@@ -1709,7 +1726,7 @@ index 651b093d0..cbdc535bc 100644
  
      // A SCALED matmul (upstream a38695013 moved the weight scale onto the matmul operand, src[2+i] / src[3+i]) must
      // not enter a fused arm that does not thread that scale: the arm elides the graph node that would have applied it
-@@ -3170,8 +3286,14 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+@@ -3492,8 +3608,14 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
      // which is block-scheduling bound for the model's per-head norms.  Bit-identical to
      // rms_norm_f32<256,{true,false}> (same per-warp xor trees + 8-partial xor tree).
      // A/B / bisect kill switch: GGML_CUDA_DISABLE_NORM_ROWS=1.
@@ -1726,7 +1743,7 @@ index 651b093d0..cbdc535bc 100644
      }
  
      // qwen4exp IQ4_NL/Q8_0 routed down projection followed by the 10-expert weighted sum (ported
-@@ -4015,6 +4137,7 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+@@ -4343,6 +4465,7 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
      if (const int n_kv = ggml_cuda_rms_norm_mul_rope_fwht_set_rows_count(cgraph, i, kv_allow_v, ggml_cuda_info().devices[cuda_ctx->device].warp_size)) {
          ggml_cuda_op_rms_norm_mul_rope_fused(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2], nullptr, cgraph->nodes[i + 4],
                                               cgraph->nodes[i + 7], n_kv == 10 ? cgraph->nodes[i + 9] : nullptr);
@@ -1734,7 +1751,7 @@ index 651b093d0..cbdc535bc 100644
          return n_kv - 1;
      }
  
-@@ -4070,6 +4193,7 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+@@ -4398,6 +4521,7 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
              }
          }
          ggml_cuda_op_rms_norm_mul_rope_fused(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2], nullptr, cgraph->nodes[i + 4]);
@@ -1743,7 +1760,7 @@ index 651b093d0..cbdc535bc 100644
      }
  
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 9cd3646d8..b81e8fb0b 100644
+index 21b00f186..3b74c8eae 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
 @@ -22,6 +22,8 @@
@@ -1755,7 +1772,7 @@ index 9cd3646d8..b81e8fb0b 100644
  #include "ggml-cuda/count-equal.cuh"
  #include "ggml-cuda/cpy.cuh"
  #include "ggml-cuda/cross-entropy-loss.cuh"
-@@ -7642,6 +7644,11 @@ bool ggml_cuda_should_fuse_mul_mat(const ggml_tensor * ffn_up,
+@@ -8972,6 +8974,11 @@ bool ggml_cuda_should_fuse_mul_mat(const ggml_tensor * ffn_up,
          return false;
      }
  
@@ -1767,7 +1784,7 @@ index 9cd3646d8..b81e8fb0b 100644
      return true;
  }
  
-@@ -7796,6 +7803,17 @@ static bool ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
+@@ -9131,6 +9138,17 @@ static bool ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
      const int cc        = ggml_cuda_info().devices[ctx.device].cc;
      const int warp_size = ggml_cuda_info().devices[ctx.device].warp_size;
  
@@ -1785,7 +1802,7 @@ index 9cd3646d8..b81e8fb0b 100644
      // MMB: bf16-WMMA dequant weight GEMM (pwilkin strix-halo port). Prefill-only: the predicate
      // requires T >= GGML_CUDA_MMB_MIN_T (default 512), so the whole decode/verify band
      // (n_tokens <= 8) stays on the existing kernels and W = 1..8 is bit-identical either way.
-@@ -10126,6 +10144,8 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend,
+@@ -11484,6 +11502,8 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend,
      ggml_cuda_fattn_new_graph_eval(*cuda_ctx);
      cuda_ctx->mwr_done_graph = nullptr;
      cuda_ctx->bf16_src1_cache_clear();
@@ -1794,7 +1811,7 @@ index 9cd3646d8..b81e8fb0b 100644
      ggml_cuda_mmb_set_active_ctx(cuda_ctx);
      ggml_cuda_mmb_begin_graph();
  
-@@ -13360,6 +13380,16 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
+@@ -14839,6 +14859,16 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
      if (strcmp(name, "ggml_backend_get_features") == 0) {
          return (void *)ggml_backend_cuda_get_features;
      }
@@ -5628,7 +5645,7 @@ index a753d3e76..ab2c4a86a 100644
  void ggml_cuda_op_norm_gated(ggml_backend_cuda_context & ctx, const ggml_cuda_norm_gated_match & m);
  int  ggml_cuda_norm_rows_try_fuse(ggml_backend_cuda_context & ctx, const ggml_cgraph * cgraph, int i);
 diff --git a/ggml/src/ggml-cuda/norm.cu b/ggml/src/ggml-cuda/norm.cu
-index 6a1a474dd..90f59e7bd 100644
+index ed5273b20..8baf9ac97 100644
 --- a/ggml/src/ggml-cuda/norm.cu
 +++ b/ggml/src/ggml-cuda/norm.cu
 @@ -1,5 +1,6 @@
@@ -5904,10 +5921,10 @@ index 6a1a474dd..90f59e7bd 100644
          rms_norm_mul_f32_cuda(rms_norm_src, mul_src, nullptr, dst_d,
                                ne00, ne01, ne02, ne03,
 diff --git a/ggml/src/ggml-cuda/rope.cu b/ggml/src/ggml-cuda/rope.cu
-index 19adfbac8..67cb08f1a 100644
+index 25b24337f..a35cfe6ea 100644
 --- a/ggml/src/ggml-cuda/rope.cu
 +++ b/ggml/src/ggml-cuda/rope.cu
-@@ -1102,6 +1102,161 @@ static __global__ void rms_norm_mul_rope_f32(
+@@ -1134,6 +1134,161 @@ static __global__ void rms_norm_mul_rope_f32(
      rms_norm_mul_rope_f32_dev<block_size, has_ff, D, fwht_n, kv, no_norm>(x, dst, ncols, nchannels, nsamples, s01, s02, s03, s1, s2, s3, eps, mul, mul_s01, mul_s02, mul_s03, mul_ncols_packed, mul_nrows_packed, mul_nchannels_packed, mul_nsamples_packed, n_dims, pos, freq_scale, ext_factor, attn_factor, corr_dims, theta_scale, freq_factors, row_indices, set_rows_stride, is_neox, fwht_scale, kv_args, sections, mrope, blockIdx.x);
  }
  
@@ -6069,7 +6086,7 @@ index 19adfbac8..67cb08f1a 100644
  // The launch arguments of one rms_norm_mul_rope_f32<256, has_ff, D> launch (rms_norm_mul_rope_cuda's capture mode).
  template <typename D>
  struct rmr_args {
-@@ -1180,6 +1335,37 @@ static void rms_norm_mul_rope_cuda(
+@@ -1213,6 +1368,37 @@ static void rms_norm_mul_rope_cuda(
          if (fwht_n != 0) {
              // one head per block, rotated by the in-block FWHT (see rms_norm_mul_rope_f32)
              GGML_ASSERT(ncols == fwht_n);
@@ -6108,7 +6125,7 @@ index 19adfbac8..67cb08f1a 100644
              const ggml_cuda_kernel_launch_params launch_params = {blocks_num, block_dims, 32*sizeof(float), stream};
              const auto launch = [&](auto kernel) {
 diff --git a/ggml/src/ggml-cuda/unary.cu b/ggml/src/ggml-cuda/unary.cu
-index ca6ccfb03..62c872a50 100644
+index c62e91cbd..75facc925 100644
 --- a/ggml/src/ggml-cuda/unary.cu
 +++ b/ggml/src/ggml-cuda/unary.cu
 @@ -1,5 +1,6 @@
@@ -6118,7 +6135,7 @@ index ca6ccfb03..62c872a50 100644
  
  #include "convert.cuh"
  #include "mmb.cuh"
-@@ -432,6 +433,136 @@ static __global__ void unary_gated_op_kernel(const T * x, const T * g, T * dst,
+@@ -452,6 +453,136 @@ static __global__ void unary_gated_op_kernel(const T * x, const T * g, T * dst,
      }
  }
  
@@ -6255,7 +6272,7 @@ index ca6ccfb03..62c872a50 100644
  // Same as unary_gated_op_kernel but writes the Q8_1 quantized product into the
  // per-graph quantize arena instead of the F32 output. Each warp covers 32
  // consecutive flat elements (one Q8_1 block), matching quantize_row_q8_1_cuda
-@@ -693,6 +824,27 @@ void ggml_cuda_op_unary_gated(ggml_backend_cuda_context & ctx, ggml_tensor * dst
+@@ -713,6 +844,27 @@ void ggml_cuda_op_unary_gated(ggml_backend_cuda_context & ctx, ggml_tensor * dst
          const ggml_tensor * mm = ctx.glu_q8_1_node == dst ? ctx.glu_q8_1_mm : nullptr;
          ctx.glu_q8_1_node = nullptr;
          ctx.glu_q8_1_mm   = nullptr;
@@ -6283,7 +6300,7 @@ index ca6ccfb03..62c872a50 100644
          if (mm != nullptr) {
              const ggml_tensor * a = mm->src[1];
              const ggml_tensor * a_key = a;
-@@ -723,6 +875,22 @@ void ggml_cuda_op_unary_gated(ggml_backend_cuda_context & ctx, ggml_tensor * dst
+@@ -743,6 +895,22 @@ void ggml_cuda_op_unary_gated(ggml_backend_cuda_context & ctx, ggml_tensor * dst
              }
          }
  
@@ -6306,7 +6323,7 @@ index ca6ccfb03..62c872a50 100644
          unary_gated_cuda<op>(src0_p, src1_p, (float *)dst_d, ggml_nelements(dst), nc, src0_o / sizeof(float), src1_o / sizeof(float), stream);
      }
  }
-@@ -1042,19 +1210,23 @@ void ggml_cuda_op_leaky_relu(ggml_backend_cuda_context & ctx, ggml_tensor * dst)
+@@ -1062,19 +1230,23 @@ void ggml_cuda_op_leaky_relu(ggml_backend_cuda_context & ctx, ggml_tensor * dst)
  /* fused unary + mul */
  
  template <float (*op)(float)>
@@ -6333,7 +6350,7 @@ index ca6ccfb03..62c872a50 100644
  
      GGML_ASSERT(unary_src->type == GGML_TYPE_F32 || unary_src->type == GGML_TYPE_F16 || unary_src->type == GGML_TYPE_BF16);
      GGML_ASSERT(unary_src->type == other_src->type);
-@@ -1065,7 +1237,7 @@ static void ggml_cuda_op_unary_mul_impl(ggml_backend_cuda_context & ctx, ggml_te
+@@ -1085,7 +1257,7 @@ static void ggml_cuda_op_unary_mul_impl(ggml_backend_cuda_context & ctx, ggml_te
      const int64_t k  = ggml_nelements(mul_node);
      const int64_t nc = unary_src->ne[0];
      const int64_t unary_stride = unary_src->nb[1];
@@ -6342,7 +6359,7 @@ index ca6ccfb03..62c872a50 100644
  
      if (unary_src->type == GGML_TYPE_F16) {
          unary_gated_cuda<op>((const half *) unary_src->data, (const half *) other_src->data,
-@@ -1076,13 +1248,32 @@ static void ggml_cuda_op_unary_mul_impl(ggml_backend_cuda_context & ctx, ggml_te
+@@ -1096,13 +1268,32 @@ static void ggml_cuda_op_unary_mul_impl(ggml_backend_cuda_context & ctx, ggml_te
                               (nv_bfloat16 *) mul_node->data, k, nc,
                               unary_stride / sizeof(nv_bfloat16), other_stride / sizeof(nv_bfloat16), stream, dst16, store_f32);
      } else {
@@ -6376,7 +6393,7 @@ index ca6ccfb03..62c872a50 100644
      // HC16: if this gated product is an MMB GEMM activation, also emit the BF16 copy the GEMM will
      // read (RNE-rounded exactly as mmb_cvt_f32_bf16), so it skips its own conversion pass.  When the
      // graph marked it BF16-only the F32 output is dead and is not written at all.
-@@ -1096,19 +1287,54 @@ void ggml_cuda_op_unary_mul(ggml_backend_cuda_context & ctx, ggml_tensor * unary
+@@ -1116,19 +1307,54 @@ void ggml_cuda_op_unary_mul(ggml_backend_cuda_context & ctx, ggml_tensor * unary
      }
      switch (ggml_get_unary_op(unary_node)) {
          case GGML_UNARY_OP_SILU:
@@ -6580,10 +6597,10 @@ index 3875c56f9..c618f6839 100644
      llama_ubatch split_simple(uint32_t n_ubatch);
  
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index c8139f38e..0215b6b41 100644
+index 5a45607cd..a19ef0c43 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -3464,6 +3464,9 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+@@ -3526,6 +3526,9 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
          return -1;
      }
  
@@ -6594,10 +6611,10 @@ index c8139f38e..0215b6b41 100644
      const uint32_t n_outputs_all = balloc->get_n_outputs();
  
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 4f1824a1a..7c2c7fc73 100644
+index 8ba9fa5da..38e1a7cce 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -16514,6 +16514,10 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -16545,6 +16545,10 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
      // Qwen3.8-Flash-Next pooled indexer prefill.
      test_cases.emplace_back(new test_lightning_indexer(128, 4, 1088, 1024, 1, 1, GGML_TYPE_F32));
      test_cases.emplace_back(new test_lightning_indexer(128, 4, 1088, 1024, 1, 1, GGML_TYPE_Q4_0));
