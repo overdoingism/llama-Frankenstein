@@ -1,0 +1,29 @@
+# llama-Frankenstein public manifest: commit d0a804a4392072f40575d6bb8ce1391e964e5243, tree f83121e732fbf15dcd9d61e6bc5ffbe0dfb709ef, committed 2026-12-07T04:37:16+08:00
+# made 2026-12-07T05:10:21+08:00; sha256 of `git archive --format=tar <commit>` and of each file at the commit
+# entries 26
+11155fa71fa2cd1b184764ac66c842f4c467fc50d3d7c74d67e665ac03afb280  archive:d0a804a4392072f40575d6bb8ce1391e964e5243
+f52f2fa2525ec2f26ddf6761570896ecdd14578bada067cc09d4bb8ddb24f705  file:.github/workflows/windows-gfx1201.yml
+5f29d163a5bbd7b8bbafd8c6186b525ff3e11a319eea61bc4731392d7fc4b13e  file:BUILD.md
+25317056fa65e2ec7403f489d8586d55670f759214f50a6a92902a55180ac966  file:HISTORY.md
+8b91495807ffa56a883556af87f9a82adf3f09e377231e036a5cf4f55c01ba47  file:LICENSE
+28e602b26bf4fe345715c4f9f10b4f8a304119ad12c9faea8e98f36401f4f039  file:README.md
+8ea227dbb876d3227db0125448240e7e105a7db5296f1fad6d1df146e29d639a  file:STRUCTURE.md
+82990641d9348aa88e3ee23146c822d37e154675727fcfac7020bf63afe39fe7  file:SWITCHES.md
+eeada58e55fc2e23ba2cfaab83de1e6bed45c9874730460568b3109227d4d797  file:packaging/windows/LICENSES.txt
+c25d8d59b09bb5b79887b13cf5e61e01ef3c10cea6dbbceaf3967c23df80c28d  file:packaging/windows/README.txt
+401d2fb7b441dcb8fd406296c8c49006a5b2848125ca2ace03d1ad5f15d35b07  file:packaging/windows/package.ps1
+0b6012403478c8c11c86d0c27be19c9182d97337fdf251f15df741f8a8d0359c  file:packaging/windows/run-server-sample.ps1
+cf088482430a4dd0993c9749891948cf9a818858bae00ac77edfd6a77e8b5336  file:patches/C0001-81a-hsa-userptr-v1.patch
+49f1d497077542f03883543f30f9b6f287953d53e67c471205694e356d31354b  file:patches/C0002-81a-compute-margin-v1.patch
+146d8ba7f5853aee67f41bfd80ac3f74312c71099b41cca94ade660e8be7985b  file:patches/C0003-81a-prefill-duty-v1.patch
+34ff9269ab20e0c7c8b02b5bdaa99c2daad4f4155a5be61162aec87c8d2b1d26  file:patches/C0004-81a-empty-continue-v1.patch
+966f740b8e4241260edb2b4065d3733d440baa5f437b4146c997465dcb96a7cd  file:patches/FW1-81a-wmma-v6.patch
+f6b05821efad20b921beae2dbcfe07e6f9674f2667e04bb37028145414725db6  file:patches/J1-81a-attention-v6.1.patch
+41b632ff03409aa4e52ef8144e95b54e20ccd7c603e9371097316bf6aac50d20  file:patches/J2-81a-prefill-a-v17.2.patch
+f7f6538cb8d6771a55f811e4001a8c6a6998f1c0b883f54023d628ce6df69cd9  file:patches/J2-81a-prefill-b-v17.patch
+bb9524d17849dd732e8d554856be50f77c8fd356ce97d00ebe0c246ffbb61dd8  file:patches/J3-81a-decode-v7.3.patch
+d52d8b8ceaf53118aea63fb108a99cf11f950e058e437699396f04c5750f2b09  file:patches/J4-81a-sampling-v1.patch
+afe1df20d411aceb9825ba5b6b4b87472291bbcb689dd3fc91bf61a0bf1d8f6f  file:patches/J5-81a-speculative-v4.patch
+e577af37819b2f3aafe05b3b998cc125306a74f6765ac100d8068cea440e47ec  file:patches/J6-81a-step-v13.patch
+ecb87b1056008e67a6743296bd6856f197471b0f5310c7cc614194e278abea0d  file:patches/J7-81a-state-v3.3.patch
+41efedd8ff9d8adffb4f7ec143c3e2ca939b40634cfc62db82b9bb34e3195d71  file:patches/X2-81a-moe-prefill-v1.patch
