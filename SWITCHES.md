@@ -114,6 +114,12 @@ by you wins; `FRANK_ALL=0` keeps rdna-boosts' default for the variable you leave
 |---|---|---|
 | `FRANK_X2F`<br>(default on with one GPU, an RDNA4 one; off with several GPUs) | `1`, `0` | On a MoE model, the routed experts' Q4_K / Q5_K / Q6_K prefill matmuls on one kernel in f16 (weights dequantized in registers, f32 activations rounded once to f16, f16 WMMA with f32 sums), in place of the q8_1 quantization and rdna-boosts' routed MMQ kernel.  Changes values, toward an f32 product.  Other types, the fused SwiGLU path and experts in host memory stay on MMQ.  `0` or `FRANK_ALL=0`: rdna-boosts' MMQ. |
 
+### C0005 Qwen4 with several sequences
+
+| variable | values | what it does |
+|---|---|---|
+| (none; C0005) | | With `--kv-unified` and more than one sequence, Qwen4's sparse attention keeps the kq mask instead of rdna-boosts' derived visibility keys, which let a token of one sequence read another sequence's cells (about 0.5 GiB more at `-c 98304` with 4 slots).  It fixes a wrong result, so `FRANK_ALL=0` does not turn it off.  Without `--kv-unified` the keys are right and stay on.  rdna-boosts' `GGML_QSA_DERIVED_VIS=0` turns the keys off for every context. |
+
 ## Turning everything off
 
 `FRANK_ALL=0` (exactly `0`): every switch above that you leave unset defaults to off, so every part that changes values

@@ -1,6 +1,6 @@
 # Llama-Frankenstein
 
-**Latest: 2026120704**
+**Latest: 2026120715**
 
 Patches for [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) on AMD RDNA4 (gfx1201, Radeon AI PRO
 R9700).  They sew techniques from published papers onto llama.cpp and rdna-boosts, a body sewn together from the parts of
@@ -12,7 +12,7 @@ trees and where to get each: [BUILD.md](BUILD.md).
 
 | | version |
 |---|---|
-| Llama-Frankenstein (these patches) | `2026120704` |
+| Llama-Frankenstein (these patches) | `2026120715` |
 | llama.cpp | master `81a22ceb7` (build `b12866`) |
 | llama-cpp-rdna-boosts | `v18-81a22ceb7-r440` |
 | ROCm | 10.0.0 (AMD's TheRock packages; the libraries loaded at run time come from it too) |
@@ -31,8 +31,8 @@ The papers each part follows, and thanks: [STRUCTURE.md](STRUCTURE.md).  Patches
 The patches are seven groups, numbered in the order of inference.  Each is one patch, except J2, which is two (J2 v17 is
 both files): its part b is applied after J7, because it needs J4-J7's server and state code.  FW1, a separate group, puts
 K1's and M4's GEMMs on kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma).  C0001-C0004 are
-small changes to defaults and to one server check.  X2 is the first group for MoE models only and goes last.  The order: J1,
-J2 part a, J3, J4, J5, J6, J7, J2 part b, FW1, C0001, C0002, C0003, C0004, X2.
+small changes to defaults and to one server check, and C0005 a fix for Qwen4 with several sequences.  X2 is the first group
+for MoE models only.  The order: J1, J2 part a, J3, J4, J5, J6, J7, J2 part b, FW1, C0001, C0002, C0003, C0004, X2, C0005.
 
 | group | part of the engine | what changes | type |
 |---|---|---|---|
@@ -46,6 +46,7 @@ J2 part a, J3, J4, J5, J6, J7, J2 part b, FW1, C0001, C0002, C0003, C0004, X2.
 | FW1 | prefill (K1's and M4's GEMMs) | K1's and M4's fp8 GEMMs on frankenstein-wmma's kernels, all of them (hipBLASLt is not asked), their operands written in the WMMA fragment layout (no LDS in the main loop); where hipBLASLt would split K, its split-K kernel does the same split in one launch; a SwiGLU's gate and up matmuls and the GLU as one GEMM.  Bit-identical to hipBLASLt; on by default with one gfx1201 when built with `GGML_HIP_FRANK_WMMA_DIR` | speed |
 | C0001-C0004 | defaults and one server check | C0001 sets ROCm's `HSA_USERPTR_FOR_PAGED_MEM=0` by default on Linux; C0002 the HIP compute-buffer margin to 5 % (rdna-boosts: 10 %); C0003 llama-server's prefill duty to off (rdna-boosts: 16, which lets a decoding slot slow a long prefill); C0004 rejects a request to continue an empty final assistant message (400).  `FRANK_ALL=0` keeps rdna-boosts' behavior | speed, memory, speed/trade-off, fix |
 | X2 | prefill, MoE only (the routed experts' matmuls) | the Q4_K / Q5_K / Q6_K routed experts' prefill matmuls in f16: the weights dequantized in registers, the f32 activations rounded once to f16, f16 WMMA with f32 sums, in place of the q8_1 activations and rdna-boosts' routed MMQ kernel; closer to an f32 product than MMQ; on by default with one RDNA4 GPU | speed/diff |
+| C0005 | attention, qwen4exp only | with a unified KV cache and more than one sequence, Qwen4's sparse attention keeps the kq mask instead of rdna-boosts' derived visibility keys, which hold one visibility per stream and let a token of one sequence read another sequence's cells; the top-k then reads the mask unstriped, so one device copy serves every layer (about 0.5 GiB more at `-c 98304` with 4 slots) | fix |
 
 What each group contains, its switches, sources and references, and the lossy parts with their KLD:
 [STRUCTURE.md](STRUCTURE.md).
@@ -84,6 +85,7 @@ tokens; spread under 0.4 % in prefill and 3.2 % in decode).  Measured 2026-12-07
 | 2026&#8209;11&#8209;30 | [A fresh start](HISTORY.md#2026-11-30-a-fresh-start), version `2026113013`: J1-J7 and FW1 on `v18-919794500-r382` |
 | 2026&#8209;12&#8209;04 | Minor updates, the last of them: [FW1 v6, a crash on MoE models fixed](HISTORY.md#2026-12-04-fw1-v6-a-crash-on-moe-models-fixed), after [rdna-boosts r415, J3 v7.1, FW1 v4 and v5](HISTORY.md#2026-12-04-rdna-boosts-r415-j3-v71-fw1-v4-and-v5), version `2026120414` |
 | 2026&#8209;12&#8209;07 | [rdna-boosts r440, X2 for MoE models, C0001-C0004](HISTORY.md#2026-12-07-rdna-boosts-r440-x2-for-moe-models-c0001-c0004), version `2026120704`: the first group for MoE models, and Qwen4-35B-A3B in [Performance](#performance) |
+| 2026&#8209;12&#8209;07 | Latest minor update: [J2 v17.3 (part a), C0005](HISTORY.md#2026-12-07-j2-v173-part-a-c0005), version `2026120715` |
 
 The version is the date and hour (24-hour, UTC+8) of the commit that last changed the patches or the build guide, with
 `.2` and so on for another such release in the same hour; an update of the other documents keeps it.  Every update in
@@ -101,7 +103,7 @@ here.
 |---|---|
 | llama.cpp | commit `81a22ceb7bf3026860664cc08d8918849c7ad65d` (master, build `b12866`) |
 | llama-cpp-rdna-boosts | release `v18-81a22ceb7-r440`, commit `c1a73e4fcb8eb63ac021e6e7435520a9b2e89b58`, applied with its own `scripts/apply-all.sh`; the same commit is the tag `pin/v18-81a22ceb7-r440` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), kept in case the original goes away |
-| this repository | the fourteen patch files in [`patches/`](patches), all of them, in the order J1, J2 part a, J3 to J7, J2 part b, FW1, C0001 to C0004, X2 |
+| this repository | the fifteen patch files in [`patches/`](patches), all of them, in the order J1, J2 part a, J3 to J7, J2 part b, FW1, C0001 to C0004, X2, C0005 |
 | frankenstein-wmma | commit `409c9fe40b240a621de3d422920b9f4710851067`: the code objects `frank_v2.co`, `frank_v2_glu.co` and `frank_v2_gsu.co`, embedded with `GGML_HIP_FRANK_WMMA_DIR` |
 | ROCm | 10.0.0 with hipBLASLt, the HIP code compiled for gfx1201 |
 

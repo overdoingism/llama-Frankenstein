@@ -3,6 +3,26 @@
 Every update of this repository, newest first.  The short table is in the [README](README.md#history).  Written with
 Claude (AI).
 
+## 2026-12-07: J2 v17.3 (part a), C0005
+
+Version `2026120715`.  J2 v17.3 (part a) and C0005 v1, new; the other files as in `2026120704`.
+
+- J2 v17.3 (part a): the Gated DeltaNet convolution's prefill form (the normalized q / k written over its own output) reads
+  x with its row stride, as rdna-boosts' direct kernel does, so a row view of a wider projection takes it too: the merged
+  qkv + z projection of Qwen4-35B-A3B, whose prefill gains 1.2 % at 8K and 1.1 % at 32K.  The same bits: top-5 log-probs
+  of 4 prompts x 48 greedy tokens on Qwen3.8-27B and on Qwen4-35B-A3B, against v17.2 and against the form turned off.
+- C0005, new: rdna-boosts' derived visibility keys for Qwen4's sparse attention hold one visibility per KV stream, built
+  for the stream's first sequence; with `--kv-unified` every sequence shares the one stream, so when a batch holds tokens of
+  several sequences (a verification with the MTP draft, a prompt next to another slot's decode) a token reads another
+  sequence's cells, and requests served together answer each other's prompts (stock r424 and r440 alike; reported as
+  [stew675/llama-cpp-rdna-boosts#445](https://github.com/stew675/llama-cpp-rdna-boosts/issues/445)).  C0005 keeps the kq
+  mask in a context with a unified cache and more than one sequence, the top-k taking it unstriped so that one device copy
+  serves every layer: about 0.55 GiB more VRAM at `-c 98304` with 4 slots, where rdna-boosts' `GGML_QSA_DERIVED_VIS=0`
+  costs 4.5 GiB.  `FRANK_ALL=0` does not turn it off ([STRUCTURE.md](STRUCTURE.md#c0005-qwen4-the-sparse-attentions-visibility-with-several-sequences)).
+- Checked: on Qwen3.8-27B UD-Q4_K_XL the 22 server requests give the same text as before.  On Qwen4-35B-A3B with 4 slots,
+  `--kv-unified` and the MTP draft, no request read another's content over 6 rounds of a 16-job mix and 8 rounds of a
+  public-text check (stock r440: 8 of 8 rounds), and one request at a time gives the same text as without C0005.
+
 ## 2026-12-07: rdna-boosts r440, X2 for MoE models, C0001-C0004
 
 Version `2026120704`.  On rdna-boosts `v18-81a22ceb7-r440` (the same llama.cpp `81a22ceb7` as r415): J1 v6.1, J2 v17.2 (part a)

@@ -1161,7 +1161,7 @@ index 000000000..346bac60b
 +bool ggml_cuda_op_gdn_chunked_wmma(ggml_backend_cuda_context & ctx, ggml_tensor * dst, float * state_d_ext,
 +                                   int64_t n_tokens_limit, const ggml_cuda_gdn_bf16_in * in16 = nullptr);
 diff --git a/ggml/src/ggml-cuda/gdn-conv.cu b/ggml/src/ggml-cuda/gdn-conv.cu
-index 8dd81e4c4..d92c6d54e 100644
+index 8dd81e4c4..9850ff22e 100644
 --- a/ggml/src/ggml-cuda/gdn-conv.cu
 +++ b/ggml/src/ggml-cuda/gdn-conv.cu
 @@ -2,8 +2,12 @@
@@ -1206,7 +1206,7 @@ index 8dd81e4c4..d92c6d54e 100644
 +template <int TT>
 +static __global__ void __launch_bounds__(256) gdn_conv_norm_wave_kernel(const float * __restrict__ state, const float * __restrict__ x,
 +        const float * __restrict__ w, float * __restrict__ y, const int C, const int T, const gdn_conv_snap_args snap,
-+        const int nqk, const int ncols, const float eps, const float scale_out, const int head16) {
++        const int nqk, const int ncols, const float eps, const float scale_out, const int head16, const int64_t xs) {
 +    const int lane = threadIdx.x % WARP_SIZE;
 +    const int grp  = blockIdx.x * (256 / WARP_SIZE) + threadIdx.x / WARP_SIZE;
 +    unsigned short * __restrict__ y16 = (unsigned short *) y;   // rows < head16: bf16, 2C values a row
@@ -1228,7 +1228,7 @@ index 8dd81e4c4..d92c6d54e 100644
 +#pragma unroll
 +                for (int j = 0; j < 3; ++j) {
 +                    const int jp = snap.col[s] + j;
-+                    snap.dst[s][c * 3 + j] = (jp < 3) ? sr[g][jp] : x[(size_t) (jp - 3) * C + c];
++                    snap.dst[s][c * 3 + j] = (jp < 3) ? sr[g][jp] : x[(size_t) (jp - 3) * xs + c];
 +                }
 +            }
 +        }
@@ -1240,7 +1240,7 @@ index 8dd81e4c4..d92c6d54e 100644
 +#pragma unroll
 +        for (int j = 0; j < 4; ++j) wr[g][j] = w[c * 4 + j];
 +#pragma unroll
-+        for (int k = 0; k < 4; ++k) { const int jp = t0 + k; xw[g][k] = (jp < 3) ? sr[g][jp] : x[(size_t) (jp - 3) * C + c]; }
++        for (int k = 0; k < 4; ++k) { const int jp = t0 + k; xw[g][k] = (jp < 3) ? sr[g][jp] : x[(size_t) (jp - 3) * xs + c]; }
 +    }
 +    const float b = 0.0f;
 +    const int tend = min(T, t0 + TT);
@@ -1287,7 +1287,7 @@ index 8dd81e4c4..d92c6d54e 100644
 +        for (int g = 0; g < 4; ++g) {
 +            const int c = cb + 32*g;
 +            xw[g][0] = xw[g][1]; xw[g][1] = xw[g][2]; xw[g][2] = xw[g][3];
-+            const int jp = t + 4; xw[g][3] = (jp < 3) ? sr[g][jp] : ((jp - 3) < T ? x[(size_t) (jp - 3) * C + c] : 0.0f);
++            const int jp = t + 4; xw[g][3] = (jp < 3) ? sr[g][jp] : ((jp - 3) < T ? x[(size_t) (jp - 3) * xs + c] : 0.0f);
 +        }
 +    }
 +}
@@ -1360,18 +1360,19 @@ index 8dd81e4c4..d92c6d54e 100644
      static bool dbg = getenv("GGML_CUDA_CONV_DEBUG") != nullptr;
      if (dbg) { fprintf(stderr, "GDN_CONV_DIRECT C=%lld T=%lld tail_from=%lld silu=%d snap=%d n_snap=%d\n", (long long) m.C, (long long) m.T, (long long) m.tail_from, (int) m.silu, (int) m.snap, m.n_snap); dbg = false; }
      constexpr int TT = 128;
-@@ -414,6 +579,100 @@ void ggml_cuda_gdn_conv_direct(ggml_backend_cuda_context & ctx, const ggml_cuda_
+@@ -414,6 +579,101 @@ void ggml_cuda_gdn_conv_direct(ggml_backend_cuda_context & ctx, const ggml_cuda_
      CUDA_CHECK(cudaGetLastError());
  }
  
-+// The prefill form reads the match and its args field by field and takes only what gdn_conv_norm_match lets through (x
-+// contiguous: xs == C; the state no deferred gather; T > 16).  When either struct grows, a field it does not honour may have
++// The prefill form reads the match and its args field by field and takes only what gdn_conv_norm_match lets through (x with
++// its row stride xs, as the direct kernel reads it: one [C, T] tensor or a row view of a wider projection; the state no
++// deferred gather; T > 16).  When either struct grows, a field it does not honour may have
 +// come with it: check the wave kernel and the matcher against it, then update the sizes here.
 +static_assert(sizeof(ggml_cuda_gdn_conv_match) == 224, "ggml_cuda_gdn_conv_match changed: check gdn_conv_norm_wave and the in-place test of gdn_conv_norm_match");
 +static_assert(sizeof(gdn_conv_norm_args) == 48, "gdn_conv_norm_args changed: check gdn_conv_norm_wave and ggml_cuda_gdn_conv_direct");
 +
 +static void gdn_conv_norm_wave(ggml_backend_cuda_context & ctx, const ggml_cuda_gdn_conv_match & m, const gdn_conv_norm_args & na) {
-+    GGML_ASSERT(na.gdn != nullptr && m.xs == m.C && m.T > 16);
++    GGML_ASSERT(na.gdn != nullptr && m.xs >= m.C && m.T > 16);
 +    constexpr int TT = 64;
 +    {
 +        const ggml_tensor * root = m.state;
@@ -1387,7 +1388,7 @@ index 8dd81e4c4..d92c6d54e 100644
 +    const dim3 grid((unsigned) ((groups + 7) / 8), (unsigned) ((m.T + TT - 1) / TT));
 +    float * y = (float *) m.conv_out->data;
 +    gdn_conv_norm_wave_kernel<TT><<<grid, 256, 0, ctx.stream()>>>((const float *) m.state->data, (const float *) m.x->data,
-+        (const float *) m.w->data, y, (int) m.C, (int) m.T, snap, 2 * na.nk * 128, 128, na.eps, na.scale_out, (int) na.head16);
++        (const float *) m.w->data, y, (int) m.C, (int) m.T, snap, 2 * na.nk * 128, 128, na.eps, na.scale_out, (int) na.head16, m.xs);
 +    CUDA_CHECK(cudaGetLastError());
 +    std::lock_guard<std::mutex> lock(g_gdn_qk_mu);
 +    g_gdn_qk.clear();   // anything left is stale: each layer's GATED_DELTA_NET takes its entry before the next layer's conv
@@ -1461,7 +1462,7 @@ index 8dd81e4c4..d92c6d54e 100644
  static bool gdn_conv_noop_op(const ggml_tensor * t) {
      return t->op == GGML_OP_VIEW || t->op == GGML_OP_RESHAPE || t->op == GGML_OP_PERMUTE || t->op == GGML_OP_TRANSPOSE ||
             t->op == GGML_OP_NONE;
-@@ -442,28 +701,59 @@ static bool gdn_conv_norm_one(const ggml_cgraph * cgraph, int j, const ggml_cuda
+@@ -442,29 +702,61 @@ static bool gdn_conv_norm_one(const ggml_cgraph * cgraph, int j, const ggml_cuda
  
  // The q / k l2 norm pair right after the conv (only no-op nodes between): the direct kernel also writes both normalized
  // outputs.  Returns the index of the second SCALE, -1 when the pattern is not there.  GGML_CUDA_FUSE_GDN_CONV_NORM=0: off.
@@ -1513,9 +1514,9 @@ index 8dd81e4c4..d92c6d54e 100644
 +    }
 +    // BigOne 6e: at prefill the normalized q / k go over the conv output and the GATED_DELTA_NET reads them there
 +    static const bool inplace = [] { const char * e = getenv("FRANK_GDN_CONV_NORM_INPLACE"); return e == nullptr || atoi(e) != 0; }();
-+    // only x as one [C, T] tensor (row stride C): the wave kernel reads it so; a row view of a wider projection (xs > C, the
-+    // merged qkv + z GEMV) takes the direct kernel below
-+    if (inplace && m.T > 16 && m.C % 128 == 0 && m.xs == m.C) {
++    // x as one [C, T] tensor or a row view of a wider projection (xs > C: the merged qkv + z GEMV of qwen4exp): the wave kernel
++    // reads its rows with the stride xs, as the direct kernel does
++    if (inplace && m.T > 16 && m.C % 128 == 0 && m.xs >= m.C) {
 +        if (const ggml_tensor * gdn = gdn_conv_qk_consumer(cgraph, j + 1, j2 + 1, nk, m.T)) {
 +            na.gdn = gdn; na.nk = (int) nk; na.eps = eps0; na.scale_out = sc0;
 +            // ... and its first rows as bf16 when only the own chunked kernel reads them (FRANK_GDN_BF16_IN=0: off)
@@ -1526,9 +1527,11 @@ index 8dd81e4c4..d92c6d54e 100644
 +            }
 +            return j2 + 1;
          }
++        (void) gdn_conv_norm_fail("in-place: no single GATED_DELTA_NET reads the two SCALE outputs (the direct kernel writes them)", m);
      }
      // the SCALE outputs are written while the conv still reads x / state / w straight from their buffers; the allocator
-@@ -488,7 +778,7 @@ static int gdn_conv_norm_match(const ggml_cgraph * cgraph, const ggml_cuda_gdn_c
+     // can place them over the state or x (both dead after the CONCAT in graph order), so the fold needs disjoint memory
+@@ -488,7 +780,7 @@ static int gdn_conv_norm_match(const ggml_cgraph * cgraph, const ggml_cuda_gdn_c
      }
      for (const ggml_tensor * d : { cgraph->nodes[j + 1], cgraph->nodes[j2 + 1] }) {
          for (const ggml_tensor * src : { m.x, m.state, m.w, (const ggml_tensor *) m.conv_out }) {

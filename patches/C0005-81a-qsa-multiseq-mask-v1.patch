@@ -1,0 +1,93 @@
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index c5e65a2ab..e455432a2 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -1762,6 +1762,15 @@ static bool qwen4exp_derived_vis_enabled() {
+     return enabled;
+ }
+ 
++// The derived keys hold one visibility per stream: cell_vis is built for the sequence of the stream's first token
++// (set_input_qsa: seq_of_stream), and the kernels index it by stream.  With a unified KV cache several sequences share the
++// one stream, so a token of another sequence in the same ubatch would see that sequence's cells instead of its own.  Such a
++// context keeps the uploaded mask (one row per token, with the token's own sequence): the same as GGML_QSA_DERIVED_VIS=0.
++// Decided per context, so the reserve graph already holds the mask (no compute buffer growth mid-run).
++static bool qwen4exp_derived_vis_on(const llama_cparams & cparams) {
++    return qwen4exp_derived_vis_enabled() && !(cparams.kv_unified && cparams.n_seq_max > 1);
++}
++
+ // The prefill derived-visibility gate, expressed WITHOUT the mask tensor, because the derived
+ // path must not create the mask at all (that is the -800 MiB win: an unreachable mask is left
+ // unallocated by the gallocr and then aborted on by a buffer query elsewhere).  It is exactly
+@@ -1797,7 +1806,7 @@ static bool qwen4exp_qsa_sparse(const llama_model & model, const llama_hparams &
+ // its kernel.  This is the -800 MiB win; the predicate is exactly the one blk_bias would have
+ // checked against the mask's own shape (the mask is always [n_kv, n_tps, 1, n_stream] here).
+ static bool qwen4exp_want_derived_vis(const llama_model & model, const llama_hparams & hparams, int il, const llama_cparams & cparams, int64_t n_tokens) {
+-    return qwen4exp_derived_bias_mode() != 0 && qwen4exp_derived_vis_enabled() &&
++    return qwen4exp_derived_bias_mode() != 0 && qwen4exp_derived_vis_on(cparams) &&
+             qwen4exp_qsa_sparse(model, hparams, il, cparams) &&
+             qsa_derived_vis_supported(model, hparams, il, cparams.type_k) &&
+             n_tokens > 1 && cparams.causal_attn && !hparams.use_alibi;
+@@ -1808,7 +1817,15 @@ static bool qwen4exp_want_derived_vis(const llama_model & model, const llama_hpa
+ // on roughly half its columns.  Only the single-sequence prefill case is stripped; anything else
+ // (decode, verify, multi-stream, M-RoPE images) keeps the whole batch and stays bit-identical.
+ // LLAMA_QSA_SCORE_STRIP=0 disables the strip + bound for A/B.
+-static int64_t qwen4exp_query_strip(int64_t n_tokens, int64_t n_stream) {
++// Without the derived visibility keys (C0005: a unified KV cache with several sequences; GGML_QSA_DERIVED_VIS=0) the top-k
++// reads the kq mask itself as its additive, and the strip bound is off anyway (qwen4exp_score_key_limits): a strip would only
++// hand the top-k a row view of the mask per strip and layer, and the scheduler copies every such view of the host input to the
++// device on its own (10 QSA layers x 2 strips x 192 MiB at n_kv 98304, ub 2048).  So no strips there: the top-k takes the
++// mask tensor the attention reads, and the one device copy serves both.
++static int64_t qwen4exp_query_strip(int64_t n_tokens, int64_t n_stream, bool derived_vis) {
++    if (!derived_vis) {
++        return n_tokens;
++    }
+     static const int64_t env_strip = []() -> int64_t {
+         const char * env = getenv("LLAMA_QSA_SCORE_STRIP");
+         // 1024 measured best on gfx1151 at -b/-ub 8192 (pp8192 +0.7 %, pp32768 neutral):
+@@ -1892,7 +1909,7 @@ public:
+         // half can be derived at any width (TODO #125), so it no longer follows the per-block one
+         const int  dbias_mode   = qwen4exp_derived_bias_mode();
+         const bool want_derived = dbias_mode != 0 && blk_bias && params.ubatch.n_tokens > 1;
+-        const bool want_vis     = dbias_mode != 0 && qwen4exp_derived_vis_enabled() && blk_bias && vis_supported;
++        const bool want_vis     = dbias_mode != 0 && qwen4exp_derived_vis_on(params.cparams) && blk_bias && vis_supported;
+         res &= derived_bias == want_derived;
+         res &= derived_vis  == want_vis;
+ 
+@@ -1920,7 +1937,7 @@ public:
+ 
+         // [QSA_SCORE_BOUNDS] the trimmed scorer widths are baked into the graph, so a reused graph
+         // must agree on the strip size and the per-strip column limits.
+-        const int64_t next_strip  = qwen4exp_query_strip(params.ubatch.n_tokens/n_stream, n_stream);
++        const int64_t next_strip  = qwen4exp_query_strip(params.ubatch.n_tokens/n_stream, n_stream, derived_vis);
+         const auto    next_limits = qwen4exp_score_key_limits(mctx, params.ubatch, derived_bias, derived_vis, n_blocks,
+                 next_strip, ratio, (int64_t) params.model->hparams.indexer_top_k/ratio);
+         res &= score_strip == next_strip;
+@@ -2029,7 +2046,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_top_k(
+     // is what lets it take the BLOCK-level radix path instead of re-reading the [n_kv] mask on
+     // every pass.  The attention still reads the mask (qwen4exp_want_derived_vis keeps its own
+     // n_tokens > 1 gate), so this changes the top-k only.
+-    const bool vis_supported = dbias_mode != 0 && qwen4exp_derived_vis_enabled() &&
++    const bool vis_supported = dbias_mode != 0 && qwen4exp_derived_vis_on(cparams) &&
+             qsa_derived_vis_supported(model, hparams, il, cparams.type_k);
+     const bool derived_vis   = blk_bias && vis_supported;
+ 
+@@ -2120,7 +2137,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_top_k(
+ 
+         // [QSA_SCORE_BOUNDS] the prefill scorer is striped and causally trimmed; the widths are
+         // baked into this graph and re-checked by can_reuse above.
+-        qsa->score_strip      = qwen4exp_query_strip(n_tps, n_stream);
++        qsa->score_strip      = qwen4exp_query_strip(n_tps, n_stream, derived_vis);
+         qsa->score_key_limits = qwen4exp_score_key_limits(mctx_hyb, ubatch, derived_bias, derived_vis, n_blocks,
+                 qsa->score_strip, (uint32_t) r, (int64_t) hparams.indexer_top_k/r);
+ 
+@@ -2169,7 +2186,9 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_top_k(
+     // strip so each per-strip top-k sees the same shapes the whole-batch decode call does.
+     auto run_top_k = [&](ggml_tensor * sc, int64_t first, int64_t n_query, int64_t score_blocks) -> ggml_tensor * {
+         ggml_tensor * add_s = nullptr;
+-        if (additive != nullptr) {
++        if (additive != nullptr && first == 0 && n_query == additive->ne[1]) {
++            add_s = additive;   // the whole batch: the tensor itself, so the scheduler's one device copy serves every layer
++        } else if (additive != nullptr) {
+             add_s = ggml_n_dims(additive) == 4
+                     ? ggml_view_4d(ctx0, additive, additive->ne[0], n_query, 1, n_stream,
+                             additive->nb[1], additive->nb[2], additive->nb[3], first*additive->nb[1])

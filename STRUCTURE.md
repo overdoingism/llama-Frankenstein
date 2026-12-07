@@ -6,13 +6,14 @@ from, and the lossy parts with their KLD.  The short table is in the [README](RE
 Written with Claude (AI).
 
 The seven J groups follow the order of inference.  Each is one patch, `J<n>-81a-<part>-v<version>.patch`, except J2, which
-is two: `J2-81a-prefill-a-v17.2.patch` and `J2-81a-prefill-b-v17.patch` (J2 v17 is both).  They are applied in number order
+is two: `J2-81a-prefill-a-v17.3.patch` and `J2-81a-prefill-b-v17.patch` (J2 v17 is both).  They are applied in number order
 on rdna-boosts `v18-81a22ceb7-r440`, with J2's part b after J7: it needs J4-J7's server and state code.  FW1
 (`FW1-81a-wmma-v6.patch`) puts K1's and M4's GEMMs on kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma).
-C0001-C0004 (`C000<n>-81a-<part>-v1.patch`) change defaults and one server check.  X2 (`X2-81a-moe-prefill-v1.patch`), the
-first group for MoE models only, goes last.  The files in order: J1 attention v6.1, J2 prefill-a v17.2, J3 decode v7.3, J4
+C0001-C0004 (`C000<n>-81a-<part>-v1.patch`) change defaults and one server check.  X2 (`X2-81a-moe-prefill-v1.patch`) is the
+first group for MoE models only; C0005 (`C0005-81a-qsa-multiseq-mask-v1.patch`), a fix for Qwen4 with several sequences, goes
+last.  The files in order: J1 attention v6.1, J2 prefill-a v17.3, J3 decode v7.3, J4
 sampling v1, J5 speculative v4, J6 step v13, J7 state v3.3, J2 prefill-b v17, FW1 wmma v6, C0001 hsa-userptr v1, C0002
-compute-margin v1, C0003 prefill-duty v1, C0004 empty-continue v1, X2 moe-prefill v1.  A group alone is not guaranteed to
+compute-margin v1, C0003 prefill-duty v1, C0004 empty-continue v1, X2 moe-prefill v1, C0005 qsa-multiseq-mask v1.  A group alone is not guaranteed to
 build; every part has a switch.  A version with a decimal (`v4.1`) is
 a group adapted to a new base or a small follow-up to the version before; its next change drops the decimal.
 
@@ -155,7 +156,9 @@ DeltaNet convolution's prefill form, which writes the normalized q / k over its 
 there, is chosen inside the direct convolution, so every caller takes it, including the one rdna-boosts r437 added for the
 replay engine's graph; and only for an input that is one [C, T] tensor (a row view of a wider projection, as the merged
 projection of Qwen4-35B-A3B, takes rdna-boosts' direct kernel).  The sizes of the convolution's match and arguments are
-checked at compile time, so a new field there stops the build until the prefill form is checked against it.
+checked at compile time, so a new field there stops the build until the prefill form is checked against it.  Part a v17.3: the
+prefill form reads x with its row stride, as the direct kernel does, so a row view of a wider projection (the merged qkv + z
+projection of Qwen4-35B-A3B) takes it too: Qwen4-35B-A3B prefill +1.2 % at 8K and +1.1 % at 32K, the same bits.
 
 | part | what | switch | type |
 |---|---|---|---|
@@ -363,6 +366,24 @@ Small changes to code that is not ours: three defaults set to the values the mea
 | C0002 | the HIP compute-buffer margin defaults to 5 % (rdna-boosts: 10 %): 5 % covered every set of live tensors measured on one gfx1201 card | `GGML_COMPUTE_BUFFER_MARGIN_PCT` (`5` here) | memory |
 | C0003 | llama-server's prefill duty defaults to off (rdna-boosts: 16): with 16, a 32K prompt next to a decoding slot took 80 % longer; with it off the prompt runs at full speed and the decoding slot waits for it | `LLAMA_SERVER_PREFILL_DUTY` (`1` here) | speed/trade-off |
 | C0004 | a request to continue an empty final assistant message is rejected with 400, as one with tool calls already is: the prompt would otherwise end after the previous turn with no assistant header, and some models (Qwen4-35B-A3B) then end at once | none (`FRANK_ALL=0`: rendered as upstream) | fix |
+
+## C0005 Qwen4: the sparse attention's visibility with several sequences
+
+rdna-boosts' derived visibility keys for qwen4exp's sparse attention (`GGML_QSA_DERIVED_VIS`, on by default) hold one
+visibility per KV stream, built for the sequence of the stream's first token.  With a unified KV cache (`--kv-unified`) all
+sequences share one stream, so when one batch holds tokens of several sequences (a verification with an MTP draft, a prompt
+next to another slot's decode), a token of one sequence reads another sequence's cells: an answer about one prompt talks
+about another prompt served at the same time.  C0005 keeps the kq mask (one row per token, with the token's own sequence) in
+a context with a unified cache and more than one sequence; other contexts keep the keys.  Without the keys the top-k reads
+the mask unstriped, as the tensor itself, so the scheduler's one device copy of the mask serves every layer (one row view
+per strip and layer would each be copied to the device: 4.4 GiB at `-c 98304`, ub 2048).  Measured on Qwen4-35B-A3B
+UD-Q4_K_XL with 4 slots at `-c 98304`: no request read another's content over 6 rounds of a 16-job mix and 8 rounds of a
+public-text check (stock r440: 8 of 8 rounds), the same text one request at a time, about 0.55 GiB more VRAM.  Reported to
+rdna-boosts: [stew675/llama-cpp-rdna-boosts#445](https://github.com/stew675/llama-cpp-rdna-boosts/issues/445).
+
+| patch | what | switch | type |
+|---|---|---|---|
+| C0005 | a qwen4exp context with a unified KV cache and more than one sequence keeps the kq mask instead of the derived visibility keys; the top-k then takes the mask unstriped | none (it fixes a wrong result; `FRANK_ALL=0` does not turn it off); rdna-boosts' `GGML_QSA_DERIVED_VIS=0` turns the keys off for every context | fix |
 
 ## X2 MoE prefill: the routed experts' matmuls in f16
 
