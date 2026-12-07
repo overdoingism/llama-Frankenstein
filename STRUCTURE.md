@@ -6,12 +6,12 @@ from, and the lossy parts with their KLD.  The short table is in the [README](RE
 Written with Claude (AI).
 
 The seven J groups follow the order of inference.  Each is one patch, `J<n>-81a-<part>-v<version>.patch`, except J2, which
-is two: `J2-81a-prefill-a-v17.3.patch` and `J2-81a-prefill-b-v17.patch` (J2 v17 is both).  They are applied in number order
+is two: `J2-81a-prefill-a-v17.4.patch` and `J2-81a-prefill-b-v17.patch` (J2 v17 is both).  They are applied in number order
 on rdna-boosts `v18-81a22ceb7-r440`, with J2's part b after J7: it needs J4-J7's server and state code.  FW1
 (`FW1-81a-wmma-v6.patch`) puts K1's and M4's GEMMs on kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma).
 C0001-C0004 (`C000<n>-81a-<part>-v1.patch`) change defaults and one server check.  X2 (`X2-81a-moe-prefill-v1.patch`) is the
 first group for MoE models only; C0005 (`C0005-81a-qsa-multiseq-mask-v1.patch`), a fix for Qwen4 with several sequences, goes
-last.  The files in order: J1 attention v6.1, J2 prefill-a v17.3, J3 decode v7.3, J4
+last.  The files in order: J1 attention v6.1, J2 prefill-a v17.4, J3 decode v7.3, J4
 sampling v1, J5 speculative v4, J6 step v13, J7 state v3.3, J2 prefill-b v17, FW1 wmma v6, C0001 hsa-userptr v1, C0002
 compute-margin v1, C0003 prefill-duty v1, C0004 empty-continue v1, X2 moe-prefill v1, C0005 qsa-multiseq-mask v1.  A group alone is not guaranteed to
 build; every part has a switch.  A version with a decimal (`v4.1`) is
@@ -158,7 +158,11 @@ replay engine's graph; and only for an input that is one [C, T] tensor (a row vi
 projection of Qwen4-35B-A3B, takes rdna-boosts' direct kernel).  The sizes of the convolution's match and arguments are
 checked at compile time, so a new field there stops the build until the prefill form is checked against it.  Part a v17.3: the
 prefill form reads x with its row stride, as the direct kernel does, so a row view of a wider projection (the merged qkv + z
-projection of Qwen4-35B-A3B) takes it too: Qwen4-35B-A3B prefill +1.2 % at 8K and +1.1 % at 32K, the same bits.
+projection of Qwen4-35B-A3B) takes it too: Qwen4-35B-A3B prefill +1.2 % at 8K and +1.1 % at 32K, the same bits.  Part a v17.4,
+two safety fixes with the same bits: the prefill form no longer declares the convolution state `__restrict__` (a snapshot
+may be written to the state row itself, which is why rdna-boosts' direct kernel does not declare it either), and the record
+that tells the Gated DeltaNet where to read the normalized q / k is cleared only of its own stream's stale entries, so two
+contexts or GPUs in one process no longer drop each other's.
 
 | part | what | switch | type |
 |---|---|---|---|

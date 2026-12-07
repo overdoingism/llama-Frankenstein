@@ -64,12 +64,12 @@ applied by its own script, then this repository's fifteen patch files, built wit
 |---|---|---|
 | the llama.cpp checkout | `git rev-parse HEAD^{tree}` | `b12c13b263991087c4d0c9deab12d437d1199130` (`release.json` field `base_tree`) |
 | `apply-all.sh` | `git rev-parse HEAD^{tree}` | `91d350c750351502ee5735b09092c3c433f2c0b5` (`release.json` field `tree`); the branch tip is commit `0d2629cb7aba80ec6e57ffb3f49c57c053b1ede4` (field `tip`) |
-| J1 to J7 (J2 part a only) | `git add -A`, then `git write-tree` | `09dd317aff11298cf06d64b8df4f49e702bb3723` |
-| the J files (J2 part b after J7) | `git add -A`, then `git write-tree` | `daf06804071a77e1bd0be96880bfc6681bf5fcae` |
-| FW1 | `git add -A`, then `git write-tree` | `a5ba883871431ea8584abe2b55db0efff2591848` |
-| C0001 to C0004 | `git add -A`, then `git write-tree` | `cc69c31fdc16ea48c81cb2c54bf293550839a941` |
-| X2 | `git add -A`, then `git write-tree` | `fd69ad791dc0a94f3fda837d1ddd12d5a7ba55fe` |
-| all fifteen files (C0005 last) | `git add -A`, then `git write-tree` | `dfad64a22083375a1aad8aadae86855237ff520a` |
+| J1 to J7 (J2 part a only) | `git add -A`, then `git write-tree` | `5c0aacedf64db40908e67df21097583ff4c05d0b` |
+| the J files (J2 part b after J7) | `git add -A`, then `git write-tree` | `6e60960b9892c493a65d7544f0feedd80b1f5147` |
+| FW1 | `git add -A`, then `git write-tree` | `a3357ad3c459ec4bb63c7758b96c915fba14d04f` |
+| C0001 to C0004 | `git add -A`, then `git write-tree` | `40e8451042aa568db3c94222c8a68a0f988a900f` |
+| X2 | `git add -A`, then `git write-tree` | `0e0c7377634fbb405e25926fbfa6fb785919a918` |
+| all fifteen files (C0005 last) | `git add -A`, then `git write-tree` | `a84293f57e14cfc7e72f684df6b38af81c5331ed` |
 | frankenstein-wmma's code objects | `sha256sum` | `frank_v2.co` `af5de0cb175c106736e34eee2814d4647dfac098de0ec2a0bbbd0ba63e5b157d`, `frank_v2_glu.co` `e87ee543816ce2d1b12a968ff7976f8589feb3fa9decac9d8329778e02b29a91`, `frank_v2_gsu.co` `eba3bdfddac058fb63ffdf4ce4618d80e3857f1cdbee18fe723ea8f23feef093` |
 
 `git apply` leaves the new files untracked, so the five checks after it stage everything first (that changes no file).  A build

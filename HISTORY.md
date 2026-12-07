@@ -3,6 +3,21 @@
 Every update of this repository, newest first.  The short table is in the [README](README.md#history).  Written with
 Claude (AI).
 
+## 2026-12-07: J2 v17.4 (part a)
+
+Version `2026120721`.  J2 v17.4 (part a); the other files as in `2026120715`.
+
+- J2 v17.4 (part a), two safety fixes in the Gated DeltaNet convolution's prefill form, with the same bits:
+  - The kernel no longer declares the convolution state `__restrict__`.  A snapshot of the convolution window may be
+    written to the state row itself, so the compiler must not move the state's reads after those writes; rdna-boosts'
+    direct kernel leaves it out for the same reason.  Today's compiler kept the order, so nothing changed in the output.
+  - The record that tells the Gated DeltaNet where to read the normalized q / k was cleared whole before each entry; now
+    only the entries of the same stream are dropped.  Two contexts or GPUs in one process, on different streams, could
+    otherwise drop each other's entry, and the Gated DeltaNet would read q / k from where the prefill form does not write
+    them.  One context on one GPU, as in the measurements here, never met this.
+- Checked: top-5 log-probs of 4 prompts x 48 greedy tokens on Qwen3.8-27B and Qwen4-35B-A3B the same as v17.3; on
+  Qwen3.8-27B UD-Q4_K_XL the 22 server requests give the same text as before.
+
 ## 2026-12-07: J2 v17.3 (part a), C0005
 
 Version `2026120715`.  J2 v17.3 (part a) and C0005 v1, new; the other files as in `2026120704`.

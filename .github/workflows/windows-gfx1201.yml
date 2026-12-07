@@ -54,7 +54,7 @@ jobs:
           cd llama.cpp
           bash ../rdna-boosts/scripts/apply-all.sh .
           # J2 v17 is two files: part b goes after J7 (it needs J4-J7's server and state code); then FW1, C0001-C0004, X2, C0005 last
-          for f in J1-81a-attention-v6.1 J2-81a-prefill-a-v17.3 J3-81a-decode-v7.3 J4-81a-sampling-v1 \
+          for f in J1-81a-attention-v6.1 J2-81a-prefill-a-v17.4 J3-81a-decode-v7.3 J4-81a-sampling-v1 \
                    J5-81a-speculative-v4 J6-81a-step-v13 J7-81a-state-v3.3 J2-81a-prefill-b-v17 FW1-81a-wmma-v6 \
                    C0001-81a-hsa-userptr-v1 C0002-81a-compute-margin-v1 C0003-81a-prefill-duty-v1 \
                    C0004-81a-empty-continue-v1 X2-81a-moe-prefill-v1 C0005-81a-qsa-multiseq-mask-v1; do

@@ -1161,7 +1161,7 @@ index 000000000..346bac60b
 +bool ggml_cuda_op_gdn_chunked_wmma(ggml_backend_cuda_context & ctx, ggml_tensor * dst, float * state_d_ext,
 +                                   int64_t n_tokens_limit, const ggml_cuda_gdn_bf16_in * in16 = nullptr);
 diff --git a/ggml/src/ggml-cuda/gdn-conv.cu b/ggml/src/ggml-cuda/gdn-conv.cu
-index 8dd81e4c4..9850ff22e 100644
+index 8dd81e4c4..978bc4364 100644
 --- a/ggml/src/ggml-cuda/gdn-conv.cu
 +++ b/ggml/src/ggml-cuda/gdn-conv.cu
 @@ -2,8 +2,12 @@
@@ -1186,7 +1186,7 @@ index 8dd81e4c4..9850ff22e 100644
  };
  
  template <bool apply_silu, int TT, bool fuse_norm = false>
-@@ -144,6 +150,156 @@ static __global__ void __launch_bounds__(256) gdn_conv_direct_kernel(const float
+@@ -144,6 +150,157 @@ static __global__ void __launch_bounds__(256) gdn_conv_direct_kernel(const float
      }
  }
  
@@ -1197,14 +1197,15 @@ index 8dd81e4c4..9850ff22e 100644
 +// divisor, no contraction), so the outputs are bit-identical to the conv followed by that pair, with no block barrier.  The
 +// normalized q / k are written over the conv output's own q / k channels (their only readers, the two RMS_NORMs, are folded)
 +// and the GATED_DELTA_NET reads them there (ggml_cuda_gdn_qk_redirect_take): the SCALE outputs, which the allocator may place
-+// over x or the state while this kernel still reads them, are not written.
++// over x or the state while this kernel still reads them, are not written.  `state` is not __restrict__, for the reason
++// gdn_conv_direct_kernel gives (a snapshot destination may be the state row itself).
 +// the own chunked GDN kernel's rounding (gdn-chunked-wmma.cu: + 0x8000, upper half), so its operands come out the same
 +static __device__ __forceinline__ unsigned short gdn_conv_f2bf(const float f) {
 +    return (unsigned short) ((__float_as_uint(f) + 0x8000u) >> 16);
 +}
 +
 +template <int TT>
-+static __global__ void __launch_bounds__(256) gdn_conv_norm_wave_kernel(const float * __restrict__ state, const float * __restrict__ x,
++static __global__ void __launch_bounds__(256) gdn_conv_norm_wave_kernel(const float * state, const float * __restrict__ x,
 +        const float * __restrict__ w, float * __restrict__ y, const int C, const int T, const gdn_conv_snap_args snap,
 +        const int nqk, const int ncols, const float eps, const float scale_out, const int head16, const int64_t xs) {
 +    const int lane = threadIdx.x % WARP_SIZE;
@@ -1343,7 +1344,7 @@ index 8dd81e4c4..9850ff22e 100644
  // byte span of a (possibly strided) tensor
  static void gdn_conv_span(const ggml_tensor * t, uintptr_t & lo, uintptr_t & hi) {
      lo = (uintptr_t) t->data;
-@@ -378,7 +534,16 @@ void ggml_cuda_gdn_conv_write_tail(ggml_backend_cuda_context & ctx, const ggml_c
+@@ -378,7 +535,16 @@ void ggml_cuda_gdn_conv_write_tail(ggml_backend_cuda_context & ctx, const ggml_c
      CUDA_CHECK(cudaGetLastError());
  }
  
@@ -1360,7 +1361,7 @@ index 8dd81e4c4..9850ff22e 100644
      static bool dbg = getenv("GGML_CUDA_CONV_DEBUG") != nullptr;
      if (dbg) { fprintf(stderr, "GDN_CONV_DIRECT C=%lld T=%lld tail_from=%lld silu=%d snap=%d n_snap=%d\n", (long long) m.C, (long long) m.T, (long long) m.tail_from, (int) m.silu, (int) m.snap, m.n_snap); dbg = false; }
      constexpr int TT = 128;
-@@ -414,6 +579,101 @@ void ggml_cuda_gdn_conv_direct(ggml_backend_cuda_context & ctx, const ggml_cuda_
+@@ -414,6 +580,104 @@ void ggml_cuda_gdn_conv_direct(ggml_backend_cuda_context & ctx, const ggml_cuda_
      CUDA_CHECK(cudaGetLastError());
  }
  
@@ -1391,7 +1392,10 @@ index 8dd81e4c4..9850ff22e 100644
 +        (const float *) m.w->data, y, (int) m.C, (int) m.T, snap, 2 * na.nk * 128, 128, na.eps, na.scale_out, (int) na.head16, m.xs);
 +    CUDA_CHECK(cudaGetLastError());
 +    std::lock_guard<std::mutex> lock(g_gdn_qk_mu);
-+    g_gdn_qk.clear();   // anything left is stale: each layer's GATED_DELTA_NET takes its entry before the next layer's conv
++    // anything this stream left is stale: each layer's GATED_DELTA_NET takes its entry before the next layer's conv; another
++    // stream's entry (another context or device in this process) is left alone
++    g_gdn_qk.erase(std::remove_if(g_gdn_qk.begin(), g_gdn_qk.end(),
++                                  [&](const gdn_qk_redirect & r) { return r.stream == ctx.stream(); }), g_gdn_qk.end());
 +    g_gdn_qk.push_back({ ctx.stream(), na.gdn, y, y + (size_t) na.nk * 128, m.C, m.T, y, m.C, na.head16 });
 +}
 +
@@ -1462,7 +1466,7 @@ index 8dd81e4c4..9850ff22e 100644
  static bool gdn_conv_noop_op(const ggml_tensor * t) {
      return t->op == GGML_OP_VIEW || t->op == GGML_OP_RESHAPE || t->op == GGML_OP_PERMUTE || t->op == GGML_OP_TRANSPOSE ||
             t->op == GGML_OP_NONE;
-@@ -442,29 +702,61 @@ static bool gdn_conv_norm_one(const ggml_cgraph * cgraph, int j, const ggml_cuda
+@@ -442,29 +706,61 @@ static bool gdn_conv_norm_one(const ggml_cgraph * cgraph, int j, const ggml_cuda
  
  // The q / k l2 norm pair right after the conv (only no-op nodes between): the direct kernel also writes both normalized
  // outputs.  Returns the index of the second SCALE, -1 when the pattern is not there.  GGML_CUDA_FUSE_GDN_CONV_NORM=0: off.
@@ -1531,7 +1535,7 @@ index 8dd81e4c4..9850ff22e 100644
      }
      // the SCALE outputs are written while the conv still reads x / state / w straight from their buffers; the allocator
      // can place them over the state or x (both dead after the CONCAT in graph order), so the fold needs disjoint memory
-@@ -488,7 +780,7 @@ static int gdn_conv_norm_match(const ggml_cgraph * cgraph, const ggml_cuda_gdn_c
+@@ -488,7 +784,7 @@ static int gdn_conv_norm_match(const ggml_cgraph * cgraph, const ggml_cuda_gdn_c
      }
      for (const ggml_tensor * d : { cgraph->nodes[j + 1], cgraph->nodes[j2 + 1] }) {
          for (const ggml_tensor * src : { m.x, m.state, m.w, (const ggml_tensor *) m.conv_out }) {
