@@ -77,9 +77,7 @@ seeing one of the machine's two R9700 cards.
 | date | update |
 |---|---|
 | 2026&#8209;11&#8209;30 | [A fresh start](HISTORY.md#2026-11-30-a-fresh-start), version `2026113013`: J1-J7 and FW1 on `v18-919794500-r382` |
-| 2026&#8209;12&#8209;04 | Minor updates, the last of them: [FW1 v6, a crash on MoE models fixed](HISTORY.md#2026-12-04-fw1-v6-a-crash-on-moe-models-fixed), after [rdna-boosts r415, J3 v7.1, FW1 v4 and v5](HISTORY.md#2026-12-04-rdna-boosts-r415-j3-v71-fw1-v4-and-v5), version `2026120414` |
-| 2026&#8209;12&#8209;07 | [rdna-boosts r440, X2 for MoE models, C0001-C0004](HISTORY.md#2026-12-07-rdna-boosts-r440-x2-for-moe-models-c0001-c0004), version `2026120704`: the first group for MoE models, and Qwen4-35B-A3B in [Performance](#performance) |
-| 2026&#8209;12&#8209;07 | Minor updates, the last of them: [J2 v17.4 (part a)](HISTORY.md#2026-12-07-j2-v174-part-a), after [J2 v17.3 (part a), C0005](HISTORY.md#2026-12-07-j2-v173-part-a-c0005), version `2026120721` |
+| 2026&#8209;12&#8209;07 | Updates from 2026-12-01 on, the last of them [J2 v17.4 (part a)](HISTORY.md#2026-12-07-j2-v174-part-a), version `2026120721`; among them [rdna-boosts r415, J3 v7.1, FW1 v4 and v5](HISTORY.md#2026-12-04-rdna-boosts-r415-j3-v71-fw1-v4-and-v5), [FW1 v6, a crash on MoE models fixed](HISTORY.md#2026-12-04-fw1-v6-a-crash-on-moe-models-fixed), [rdna-boosts r440, X2 for MoE models, C0001-C0004](HISTORY.md#2026-12-07-rdna-boosts-r440-x2-for-moe-models-c0001-c0004) and [J2 v17.3 (part a), C0005](HISTORY.md#2026-12-07-j2-v173-part-a-c0005) |
 | 2026&#8209;12&#8209;15 | [Official llama.cpp as the base, dense models only](HISTORY.md#2026-12-15-official-llamacpp-as-the-base-dense-models-only), version `2026121517`: RB carries the rdna-boosts code the groups need; X2 and C0005 removed; G1-G3 new; Performance measured again |
 
 The version is the date and hour (24-hour, UTC+8) of the commit that last changed the patches or the build guide, with
