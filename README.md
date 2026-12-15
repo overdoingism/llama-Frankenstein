@@ -1,6 +1,6 @@
 # Llama-Frankenstein
 
-**Latest: 2026121517**
+**Latest: 2026121521**
 
 Patches for official [llama.cpp](https://github.com/ggml-org/llama.cpp) on AMD RDNA4 (gfx1201, Radeon AI PRO R9700),
 **for dense models**.  They sew techniques from published papers, and code from
@@ -16,7 +16,7 @@ trees and where to get each: [BUILD.md](BUILD.md).
 
 | | version |
 |---|---|
-| Llama-Frankenstein (these patches) | `2026121517` |
+| Llama-Frankenstein (these patches) | `2026121521` |
 | llama.cpp | master `4a32c88fe` (2026-12-13) |
 | llama-cpp-rdna-boosts code (in RB) | `v18-8e821c729-r453`, with `v18-8e821c729-r457`'s fix for issue #418 |
 | ROCm | 10.0.0 (AMD's TheRock packages; the libraries loaded at run time come from it too) |
@@ -36,7 +36,8 @@ RB is the base the groups build on: the rdna-boosts code these patches keep.  Th
 inference, one patch each.  FW1, a separate group, puts K1's and M4's GEMMs on kernels from
 [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma).  C0001-C0004 are small changes to defaults and to one
 server check; G1-G3 are parts outside the inference steps (model loading, the server's text handling, Windows memory).
-The order: RB, J1, J2, J3, J4, J5, J6, J7, FW1, C0001, C0002, C0003, C0004, G1, G2, G3.
+T0139J2, a fix for J2 kept as its own file until it is merged into J2, comes last.
+The order: RB, J1, J2, J3, J4, J5, J6, J7, FW1, C0001, C0002, C0003, C0004, G1, G2, G3, T0139J2.
 
 | group | part of the engine | what changes | type |
 |---|---|---|---|
@@ -53,6 +54,7 @@ The order: RB, J1, J2, J3, J4, J5, J6, J7, FW1, C0001, C0002, C0003, C0004, G1, 
 | G1 | model loading | the model scan: data in a GGUF file that no loader reads, and a chat template that injects commands, stop the load (on by default; `--no-model-scan`, `--no-chat-template-scan`) | guard |
 | G2 | server text | special-token strings in tool results, tool-call arguments and assistant text stay text | guard |
 | G3 | Windows memory | the free VRAM from WDDM, the available RAM, and the working set released after the weights are uploaded | memory |
+| T0139J2 | prefill (K1's and M4's GEMMs) | one hipBLASLt handle per GPU, so a model split across two gfx1201 GPUs runs | fix |
 
 What each group contains, its switches, sources and references, and the lossy parts with their KLD:
 [STRUCTURE.md](STRUCTURE.md).
@@ -79,6 +81,7 @@ seeing one of the machine's two R9700 cards.
 | 2026&#8209;11&#8209;30 | [A fresh start](HISTORY.md#2026-11-30-a-fresh-start), version `2026113013`: J1-J7 and FW1 on `v18-919794500-r382` |
 | 2026&#8209;12&#8209;07 | Updates from 2026-12-01 on, the last of them [J2 v17.4 (part a)](HISTORY.md#2026-12-07-j2-v174-part-a), version `2026120721`; among them [rdna-boosts r415, J3 v7.1, FW1 v4 and v5](HISTORY.md#2026-12-04-rdna-boosts-r415-j3-v71-fw1-v4-and-v5), [FW1 v6, a crash on MoE models fixed](HISTORY.md#2026-12-04-fw1-v6-a-crash-on-moe-models-fixed), [rdna-boosts r440, X2 for MoE models, C0001-C0004](HISTORY.md#2026-12-07-rdna-boosts-r440-x2-for-moe-models-c0001-c0004) and [J2 v17.3 (part a), C0005](HISTORY.md#2026-12-07-j2-v173-part-a-c0005) |
 | 2026&#8209;12&#8209;15 | [Official llama.cpp as the base, dense models only](HISTORY.md#2026-12-15-official-llamacpp-as-the-base-dense-models-only), version `2026121517`: RB carries the rdna-boosts code the groups need; X2 and C0005 removed; G1-G3 new; Performance measured again |
+| 2026&#8209;12&#8209;15 | [T0139J2: K1 and M4 on several GPUs](HISTORY.md#2026-12-15-t0139j2-k1-and-m4-on-several-gpus), version `2026121521`: one hipBLASLt handle per GPU, so a model split across two gfx1201 GPUs no longer stops on the second one; a seventeenth patch file after G3 |
 
 The version is the date and hour (24-hour, UTC+8) of the commit that last changed the patches or the build guide, with
 `.2` and so on for another such release in the same hour; an update of the other documents keeps it.  Every update in
@@ -95,7 +98,7 @@ here.
 | what | pinned at |
 |---|---|
 | llama.cpp | commit `4a32c88fe947583bd873da67a441138944e690a8` (master, 2026-12-13); the same commit is the tag `pin/llama.cpp-4a32c88fe` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), kept in case the original goes away |
-| this repository | the sixteen patch files in [`patches/`](patches), all of them, in the order RB, J1 to J7, FW1, C0001 to C0004, G1 to G3 (RB in [`patches/rb/`](patches/rb), with rdna-boosts' license and a notice) |
+| this repository | the seventeen patch files in [`patches/`](patches), all of them, in the order RB, J1 to J7, FW1, C0001 to C0004, G1 to G3, T0139J2 (RB in [`patches/rb/`](patches/rb), with rdna-boosts' license and a notice) |
 | frankenstein-wmma | commit `409c9fe40b240a621de3d422920b9f4710851067`: the code objects `frank_v2.co`, `frank_v2_glu.co` and `frank_v2_gsu.co`, embedded with `GGML_HIP_FRANK_WMMA_DIR` |
 | ROCm | 10.0.0 with hipBLASLt, the HIP code compiled for gfx1201 |
 
@@ -156,9 +159,13 @@ reference of the KLD figures ([STRUCTURE.md](STRUCTURE.md#lossy-parts), [HISTORY
   kernels and K1 stays off ([BUILD.md](BUILD.md#pitfalls)).
 - K1 is on by default only when every GPU the program sees is a gfx1201, and J3's int2 draft head and J6's loop only with
   one GPU: if HIP also sees a CPU's integrated GPU (`found 2 ROCm devices`), hide it with `HIP_VISIBLE_DEVICES`.
-- Known issue: with two gfx1201 GPUs visible, the model is split across both and K1's fp8 GEMM stops the server on the
-  second one (`hipblasLtMatmul` reports `invalid device ordinal`).  Show the program one GPU (`HIP_VISIBLE_DEVICES`, or
-  `ROCR_VISIBLE_DEVICES` with the GPU's UUID from `rocminfo`); several GPUs are not tested here.
+- Several GPUs: with T0139J2, K1 and M4 keep one hipBLASLt handle per GPU, so a model split across two gfx1201 GPUs runs
+  (checked on two R9700s: the server loads, K1 warms up on both and answers).  With more than one GPU, FW1, J3's int2 draft
+  head and J6's loop are off by default, and RB pads the prefill's KV length to a multiple of 8192
+  (`LLAMA_KV_N_PAD_PREFILL`), which changes how the attention is split: the tokens can then differ from one GPU's where
+  the top two are nearly tied.  With `LLAMA_KV_N_PAD_PREFILL=0`, two GPUs gave the same tokens and log-probabilities as
+  one.  To keep the program on one GPU, show it one (`HIP_VISIBLE_DEVICES`, or `ROCR_VISIBLE_DEVICES` with the GPU's
+  UUID from `rocminfo`).  Speed with several GPUs is not measured here.
 - Two things sit outside `--fit`: J3's int2 draft head (about 0.4 GiB with the DFlash2 draft model) and J6's loop
   (0.13 GiB).  On Windows a device allocation that does not fit does not fail: it lands in shared GPU memory and everything
   slows down (the first prefill is far below its usual speed).  Task Manager's shared GPU memory also counts pinned host

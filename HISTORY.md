@@ -3,6 +3,20 @@
 Every update of this repository, newest first.  The short table is in the [README](README.md#history).  Written with
 Claude (AI).
 
+## 2026-12-15: T0139J2: K1 and M4 on several GPUs
+
+Version `2026121521`.  One new patch file, `patches/T0139J2-4a3-multi-gpu.patch`, applied after G3; the other sixteen are
+unchanged.
+
+- With two gfx1201 GPUs visible the model is split across both, and K1's fp8 GEMM stopped the server on the second one
+  (`invalid device ordinal`): K1 and M4 kept a single hipBLASLt handle, made on the first GPU.  Each GPU now has its own
+  handle, and the fp8 GEMM's shape cache is keyed by the GPU.
+- Checked on two R9700s: the server loads, K1 warms up on both and answers.  On one GPU the tokens, log-probabilities and
+  top-3 are the same as before.  Against one GPU, two give different tokens where the top two are nearly tied: with
+  more than one GPU RB pads the prefill's KV length (`LLAMA_KV_N_PAD_PREFILL`, 8192); with it at 0 two GPUs gave the
+  same tokens and log-probabilities as one.
+- The README's known issue for two GPUs is replaced by these notes.  T0139J2 will be merged into J2 at the next J2.
+
 ## 2026-12-15: Official llama.cpp as the base, dense models only
 
 Version `2026121517`.  Every patch file is new.

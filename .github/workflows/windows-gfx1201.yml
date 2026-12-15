@@ -47,11 +47,12 @@ jobs:
           git clone --filter=blob:none https://github.com/ggml-org/llama.cpp llama.cpp
           git -C llama.cpp checkout --quiet --detach "$LLAMA_COMMIT"
           cd llama.cpp
-          # RB first (the rdna-boosts code the groups build on), then J1-J7, FW1, C0001-C0004, G1-G3
+          # RB first (the rdna-boosts code the groups build on), then J1-J7, FW1, C0001-C0004, G1-G3, T0139J2
           for f in rb/RB-4a3-dense-v1 J1-4a3-attention-v8 J2-4a3-prefill-v19 J3-4a3-decode-v10 J4-4a3-sampling-v3 \
                    J5-4a3-speculative-v6 J6-4a3-step-v15 J7-4a3-state-v5 FW1-4a3-wmma-v6 \
                    C0001-4a3-hsa-userptr-v1 C0002-4a3-compute-margin-v1 C0003-4a3-prefill-duty-v1 \
-                   C0004-4a3-empty-continue-v1 G1-4a3-model-scan-v1 G2-4a3-tool-text-v1 G3-4a3-windows-wddm-v1; do
+                   C0004-4a3-empty-continue-v1 G1-4a3-model-scan-v1 G2-4a3-tool-text-v1 G3-4a3-windows-wddm-v1 \
+                   T0139J2-4a3-multi-gpu; do
             echo "applying $f.patch"
             git apply --check "../overdoing/patches/$f.patch"
             git apply "../overdoing/patches/$f.patch"

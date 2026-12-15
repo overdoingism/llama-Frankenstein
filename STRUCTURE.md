@@ -15,6 +15,8 @@ The patches apply to official llama.cpp `4a32c88fe`, in this order ([BUILD.md](B
 - C0001-C0004 (`C000<n>-4a3-<part>-v1.patch`): defaults and one server check.
 - G1-G3 (`G<n>-4a3-<part>-v<version>.patch`): parts outside the inference steps: G1 model-scan v1, G2 tool-text v1, G3
   windows-wddm v1.
+- T0139J2 (`T0139J2-4a3-multi-gpu.patch`): K1 and M4 on several GPUs ([below](#t0139j2-k1-and-m4-on-several-gpus)); a fix
+  for J2, kept as its own file after G3 until it is merged into J2.
 
 A group alone is not guaranteed to build; every part has a switch.  A version with a decimal (`v4.1`) is a group adapted to
 a new base or a small follow-up to the version before; its next change drops the decimal.  The groups' switches that kept
@@ -446,6 +448,14 @@ Windows only (not checked on Windows from version `2026121517` on).  The free VR
 `wddm-mem.cu`; `GGML_CUDA_WDDM_FREE`, on): HIP's own figure counts only this process, and past the real limit WDDM moves
 memory to shared GPU memory instead of failing.  The available RAM is read as Linux's `MemAvailable` is.  A mapped model
 file's pages are dropped from the working set once they are copied to the device.  Type: memory.
+
+## T0139J2 K1 and M4 on several GPUs
+
+K1's two hipBLASLt paths (fp8 and f16) and M4 kept one hipBLASLt handle, made on the GPU that used it first, so with two
+gfx1201 GPUs the second one's GEMM failed (`invalid device ordinal`) and the server stopped.  Now each GPU has its own
+handle, made on that GPU, and the fp8 GEMM's shape cache and its readiness checks are keyed by the GPU as well.  On one
+GPU nothing changes: the same tokens, log-probabilities and top-3 as before (checked on the 27B, an ERP prompt, 46 tokens).
+Type: fix.
 
 ## Thanks
 
