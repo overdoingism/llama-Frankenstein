@@ -5,17 +5,21 @@ from, and the lossy parts with their KLD.  The short table is in the [README](RE
 [HISTORY.md](HISTORY.md).
 Written with Claude (AI).
 
-The seven J groups follow the order of inference.  Each is one patch, `J<n>-81a-<part>-v<version>.patch`, except J2, which
-is two: `J2-81a-prefill-a-v17.4.patch` and `J2-81a-prefill-b-v17.patch` (J2 v17 is both).  They are applied in number order
-on rdna-boosts `v18-81a22ceb7-r440`, with J2's part b after J7: it needs J4-J7's server and state code.  FW1
-(`FW1-81a-wmma-v6.patch`) puts K1's and M4's GEMMs on kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma).
-C0001-C0004 (`C000<n>-81a-<part>-v1.patch`) change defaults and one server check.  X2 (`X2-81a-moe-prefill-v1.patch`) is the
-first group for MoE models only; C0005 (`C0005-81a-qsa-multiseq-mask-v1.patch`), a fix for Qwen4 with several sequences, goes
-last.  The files in order: J1 attention v6.1, J2 prefill-a v17.4, J3 decode v7.3, J4
-sampling v1, J5 speculative v4, J6 step v13, J7 state v3.3, J2 prefill-b v17, FW1 wmma v6, C0001 hsa-userptr v1, C0002
-compute-margin v1, C0003 prefill-duty v1, C0004 empty-continue v1, X2 moe-prefill v1, C0005 qsa-multiseq-mask v1.  A group alone is not guaranteed to
-build; every part has a switch.  A version with a decimal (`v4.1`) is
-a group adapted to a new base or a small follow-up to the version before; its next change drops the decimal.
+The patches apply to official llama.cpp `4a32c88fe`, in this order ([BUILD.md](BUILD.md)):
+
+- RB (`rb/RB-4a3-dense-v1.patch`): the rdna-boosts code the groups build on ([below](#rb-the-rdna-boosts-code)).
+- The seven J groups, in the order of inference, one patch each (`J<n>-4a3-<part>-v<version>.patch`): J1 attention v8,
+  J2 prefill v19, J3 decode v10, J4 sampling v3, J5 speculative v6, J6 step v15, J7 state v5.
+- FW1 (`FW1-4a3-wmma-v6.patch`): K1's and M4's GEMMs on kernels from
+  [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma).
+- C0001-C0004 (`C000<n>-4a3-<part>-v1.patch`): defaults and one server check.
+- G1-G3 (`G<n>-4a3-<part>-v<version>.patch`): parts outside the inference steps: G1 model-scan v1, G2 tool-text v1, G3
+  windows-wddm v1.
+
+A group alone is not guaranteed to build; every part has a switch.  A version with a decimal (`v4.1`) is a group adapted to
+a new base or a small follow-up to the version before; its next change drops the decimal.  The groups' switches that kept
+the names they had while rdna-boosts carried those parts are `FRANK_` names from this release; the old names only warn
+([SWITCHES.md](SWITCHES.md#old-names)).
 
 Types: `speed` = faster, the same output; `memory` = less VRAM, the same output; `speed/diff` = faster, output not
 bit-identical to the stock code but within the run-to-run floor; `speed/lossy` = faster, error above the floor;
@@ -105,11 +109,46 @@ build with `FRANK_MMVK_EXT=3`:
 
 Speed: per decode step -9.2 % at 110K on that model (the same text); prefill the same.
 
+**Q8_1 correction sums (J3 v9 and RB, a fix after official llama.cpp [#31247](https://github.com/ggml-org/llama.cpp/pull/31247))**:
+the fused kernels that write a matmul's Q8_1 activations stored the float sum of the values before rounding; they now store
+the scale times the sum of the rounded values, as `quantize_q8_1` does.  It reaches the batches MMQ takes, between mmvk's
+(1-8 tokens) and K1's.  Against a reference without int8 activations, 400 tokens of a Chinese / an English text fed 16, 31,
+128 or 383 at a time: KLD 0.22-0.33 of before, the largest values 2-6 times lower, top-1 agreement the same or higher; fed
+one at a time (mmvk), the same.  22 hard tool-using questions run twice at temperature 0: 30 of 44 replies pass (24 before);
+110K tokens greedy: the same 512 tokens.  Measured 2026-12-13 on Qwen3.8-27B UD-Q4_K_XL.
+
 **Lenience (J5, sampling, off by default)** changes the rule that accepts sampled drafts, not the logits, so it has no
 KLD of the kind above.  Its effect on the sampled distribution can be computed exactly at every verified position: at
 `0.8663` and temperature 1.0, 0.005 nats per generated token (1.4 % of the probability moved), about what lowering the
 temperature to 0.75-0.8 of its value does; no token the model keeps is ever dropped; greedy decoding is unchanged.  Speed:
 +7.3 % on our agentic test set (temperature 1.0, thinking on), with no measurable drop in its pass rate.
+
+## RB the rdna-boosts code
+
+RB is the code of [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) release r453
+(`v18-8e821c729-r453`) that these patches keep, as one patch on official llama.cpp, carried as our own code since then (MIT,
+Copyright (c) 2026 stew675 and the rdna-boosts contributors: [`patches/rb/LICENSE`](patches/rb/LICENSE),
+[`patches/rb/NOTICE`](patches/rb/NOTICE)).  Every hand-written file it adds or changes says so in its first lines; the
+FlashAttention instance files are written by its generator, whose header says so.  It includes rdna-boosts r457's fix for
+[issue #418](https://github.com/stew675/llama-cpp-rdna-boosts/issues/418): the recurrent state's fill, in-place move and
+extra-state copy are emitted only when they have rows, and the row ids are not set when no node reads them
+(`LLAMA_RS_KEEP_EMPTY_COPY=1` restores the constant-shape graph).
+
+What it keeps, for dense models on RDNA4: its attention kernels (the decode / verify band, the KQ block table, the tile and
+WMMA paths), its Gated DeltaNet kernels and their dispatch, its quantized matvec and matmul kernels, its fusions (RMS norm,
+gated activations and their Q8_1 output, RoPE with the KV store), its graph and scheduling changes, the DFlash2 and MTP
+drafters, the server's slot scheduling and its command-line options.  Where a J group has rewritten one of these (J1's KV
+store, J2's Gated DeltaNet prefill, J3's small kernels), RB's code stays as that switch's `0` arm.
+
+What it leaves out, so that official llama.cpp's code stays there: what rdna-boosts wrote only for MoE models (the routed
+experts' kernels, experts in host memory and their cache), for Qwen4's experimental layers, for RDNA2 / RDNA3, the
+experimental tensor split and its unfinished all-reduce fusion, the staging of host weights, the MMB kernels, and the two
+chunked Gated DeltaNet kernels ported from libr4d ([NOTICE](patches/rb/NOTICE)).  Changed since r453: the Q8_1 correction
+sums of its fused kernels follow official llama.cpp's
+[#31247](https://github.com/ggml-org/llama.cpp/pull/31247) (the sum of the rounded values times the scale, as
+`quantize_q8_1` writes it), and its comments name the groups' switches by their `FRANK_` names.
+
+Its switches keep rdna-boosts' names: [SWITCHES.md](SWITCHES.md#rb-the-rdna-boosts-code).
 
 ## J1 attention
 
@@ -119,12 +158,16 @@ The KV cache of the full-attention layers and every kernel that reads it, for pr
 |---|---|---|---|
 | F8 | prefill flash attention in fp8 on RDNA4, from a `q8_0` or `q8_0r` cache: batches of 32 tokens or more over 512 KV cells or more; no growing f16 staging copy.  The row sum is counted from the rounded fp8 probabilities (numerator and denominator from the same numbers); barriers order LDS only; WMMAs of two accumulators issued in turn where measured faster | `FRANK_FA_FP8` (on) | speed/lossy |
 | `q8_0r` cache | a KV type whose rows hold 256 8-bit codes followed by their 8 scales, written in the same kernel as the KV store, and its own decode / verify kernel: one pass over the KV for the whole GQA group, the split points fixed (they do not move with the KV length or the number of queries), so decode and verification of the same token give the same numbers; every wave loads KV | `-ctk q8_0r -ctv q8_0r`; `FRANK_FA_Q8R` (on) | speed/diff |
-| `q8_0r` verification up to 31 rows | on a `q8_0r` cache, a draft's verification batch of 9-31 tokens keeps the ordinary (packed) KQ mask, so the `q8_0r` kernel takes it.  rdna-boosts gives a batch of 9 tokens or more at the start of the cache a mask derived on the device, which the `q8_0r` kernel does not read; such a batch ran on f16 copies of K and V, converted at every call (about 0.37 ms per 1K cells).  It matters without J6's loop (several GPUs, or the loop off): a 103K-token copy task with n-gram drafts decodes 26 % faster; with the loop the output is the same.  `2` also keeps a prompt's 9-31 token tail packed | `FRANK_FA_Q8R_PACKED` (1) | speed/diff |
+| `q8_0r` verification up to 31 rows | on a `q8_0r` cache, a draft's verification batch of 9-31 tokens keeps the ordinary (packed) KQ mask, so the `q8_0r` kernel takes it.  RB gives a batch of 9 tokens or more at the start of the cache a mask derived on the device, which the `q8_0r` kernel does not read; such a batch ran on f16 copies of K and V, converted at every call (about 0.37 ms per 1K cells).  It matters without J6's loop (several GPUs, or the loop off): a 103K-token copy task with n-gram drafts decodes 26 % faster; with the loop the output is the same.  `2` also keeps a prompt's 9-31 token tail packed | `FRANK_FA_Q8R_PACKED` (1) | speed/diff |
 | 9-16 row verification | with a `q8_0` cache, a verify batch of 9-16 query rows (two slots verifying at once, a long n-gram draft) runs as two halves through the RDNA4 decode band instead of the generic kernel, from 8192 KV cells.  Each row gets the result a batch of 8 rows or fewer gives | `FRANK_FA_BAND_SPLIT` (on), `_MIN_KV` (8192) | speed/diff |
-| shared KQ block table | the attention layers of one graph evaluation share the mask's block table: rdna-boosts' (r327), opt-in there, on by default here | `GGML_CUDA_FA_KQ_BLOCKS_REUSE` (on) | speed |
+| shared KQ block table | the attention layers of one graph evaluation share the mask's block table (the KV-group bitmap), built once per evaluation | `FRANK_FA_KQ_BLOCKS_REUSE` (on) | speed |
 | `q8_0r` by layer | with `-ctk q8_0r -ctv q8_0r`, only the layers the `q8_0r` kernel takes (head 256, at most 6 query heads per KV head, no attention sinks) get the `q8_0r` cache; the others keep `q8_0` and run on its kernels instead of on f16 copies of K and V, and the log names them.  Qwen3.8-27B is unchanged; Qwen3.6-35B-A3B (8 query heads per KV head): decode +2.6-2.8 %, the same text | — | speed |
+| own KV store | the K / V cache rows written in the kernel that applies the norm and RoPE (and the Hadamard rotation), for decode / verify blocks and prefill waves; Q / K pairs in one launch; the `q8_0` / `q8_0r` row writes; their graph matching.  Our own code in place of RB's kernels, with the same bits | `FRANK_OWN_KVW` (on) | speed |
+| masked KV groups skipped | the decode / verify band skips the KV groups every row masks (the other slots' cells of a unified cache) | `FRANK_FA_BAND_SKIP` (on) | speed |
+| head 128 in the band | 128-dim heads (5-7 query heads per KV head folded to 8) run in the decode / verify band once the KV cells times the passes it saves reach a threshold | `FRANK_FA_BAND_WMMA_H128` (auto), `FRANK_FA_BAND_H128_MIN_WORK` (20000) | speed/diff |
+| derived mask reused | a hybrid model's graph that reads the derived KQ mask is reused as a plain model's is, instead of being rebuilt for every batch of more than 8 tokens | `FRANK_KQ_MASK_DERIVED_REUSE` (on) | speed |
 
-rdna-boosts' K/V-rows attention (r359, opt-in: `LLAMA_KV_ROWS_DISABLE=0`) stays off while J6's loop is switched on; when it
+RB's K/V-rows attention (opt-in: `LLAMA_KV_ROWS_DISABLE=0`) stays off while J6's loop is switched on; when it
 is on, the `q8_0r` kernel, F8 and the 9-16 row halves step aside.
 
 - Code: rdna-boosts (MIT): the decode band's group walk and barrier, the KQ block table and its reuse.
@@ -148,21 +191,8 @@ is on, the `q8_0r` kernel, F8 and the 9-16 row halves step aside.
 
 ## J2 prefill
 
-The large-batch path apart from attention.  Part a holds everything but the own f16 GEMM, the tail batch, the batch amax of the f16 conversion,
-`fp8b`, the algorithm lists by name, the power-of-two scales and the output projections in f16, which are part b.  The GLU in place is rdna-boosts' since r323 (`GGML_GLU_INPLACE`).
-Part a v17.1 (rdna-boosts r424): a replay of rdna-boosts' rollback engine (the only one since r417) runs its prefill on
-rdna-boosts' bf16 chunked kernel, which starts from the replayed state.  Part a v17.2 (rdna-boosts r440): the Gated
-DeltaNet convolution's prefill form, which writes the normalized q / k over its own output for the Gated DeltaNet to read
-there, is chosen inside the direct convolution, so every caller takes it, including the one rdna-boosts r437 added for the
-replay engine's graph; and only for an input that is one [C, T] tensor (a row view of a wider projection, as the merged
-projection of Qwen4-35B-A3B, takes rdna-boosts' direct kernel).  The sizes of the convolution's match and arguments are
-checked at compile time, so a new field there stops the build until the prefill form is checked against it.  Part a v17.3: the
-prefill form reads x with its row stride, as the direct kernel does, so a row view of a wider projection (the merged qkv + z
-projection of Qwen4-35B-A3B) takes it too: Qwen4-35B-A3B prefill +1.2 % at 8K and +1.1 % at 32K, the same bits.  Part a v17.4,
-two safety fixes with the same bits: the prefill form no longer declares the convolution state `__restrict__` (a snapshot
-may be written to the state row itself, which is why rdna-boosts' direct kernel does not declare it either), and the record
-that tells the Gated DeltaNet where to read the normalized q / k is cleared only of its own stream's stale entries, so two
-contexts or GPUs in one process no longer drop each other's.
+The large-batch path apart from attention, one patch from v18 (the parts a and b of v17 together; their history is in
+[HISTORY.md](HISTORY.md)).
 
 | part | what | switch | type |
 |---|---|---|---|
@@ -178,6 +208,9 @@ contexts or GPUs in one process no longer drop each other's.
 | draft ubatch | the draft model's ubatch capped at 512: about 0.7 GiB less VRAM with `-ub 2048` | `FRANK_DRAFT_UB` (512) | memory |
 | fused prefill | the attention output gate reads Q in place; Q / K norm, rope and the FWHT in one kernel; one-step fp8 conversion of Q8_0 / IQ4_NL weights; Gated DeltaNet: the convolution with the q / k norm, the output norm with the SiLU gate, chunked rows in bf16 for the own kernel (from v17 exactly the rows the dispatch runs chunked; a mismatch falls back to f32) | switches in [SWITCHES.md](SWITCHES.md) | speed |
 | own Gated DeltaNet kernel | chunked Gated DeltaNet prefill on an own WMMA kernel (128-dim heads): per chunk of 64 tokens and key head, K Kᵀ and Q Kᵀ once for the value heads that share the key head; per 64 value columns the state stays in f32 in the WMMA accumulators, and each 16-token block is solved by forward substitution; bf16 operands, f32 accumulation.  Replaces rdna-boosts' chunked kernel | `FRANK_GDN_OWN` (on; `0` = rdna-boosts' kernel) | speed/diff |
+| own Gated DeltaNet prefill | which kernel takes which Gated DeltaNet batch (the chunked kernel, then a sequential tail of 16 tokens; a replay of the rollback engine chunked as well, from the replayed state), the direct convolution kernel and its matching.  Our own code in place of RB's dispatch and convolution, with the same bits | `FRANK_OWN_GDN` (on) | speed, fix |
+| TQ1_0 / TQ2_0 | ternary weights on the GPU: their matmuls (bit-identical to the CPU backend's x86 path) and row lookups; one-token graphs fuse gate + up + SwiGLU, a matmul with its residual ADD, and the matmuls of one input | `FRANK_TQ`, `FRANK_TQ_FUSE` (on) | speed |
+| GLU in place | a GLU takes its gate's memory when nothing else reads the gate: about 150 MiB less compute buffer at `-ub 2048` on Qwen3.8-27B | `FRANK_GLU_INPLACE` (on) | memory |
 
 - Code: ggml (MIT): the own Gated DeltaNet kernel and the own f16 GEMM are built on the WMMA tile helpers of `mma.cuh`
   (the f16 GEMM also on its swizzled loads); the f16 GEMM decodes the weights as ggml's `dequantize_row_*` do.
@@ -218,10 +251,15 @@ Batches of 1-16 tokens apart from attention.
 
 | part | what | switch | type |
 |---|---|---|---|
-| mmvk | Q4_K / Q5_K / Q6_K matmuls of 1-8 tokens keep the activations in registers across several weight rows; the matmuls that read one input go out as one launch.  The dot product of each weight block with the activations is llama.cpp's own (`vecdotq.cuh`, from v6).  On when llama-server verifies drafts.  IQ4_XS / IQ4_NL / MXFP4 take it too (from v5.4), and NVFP4 (from v5.5); their values change: [lossy parts](#lossy-parts) | `FRANK_MMVK` (2), `FRANK_MMVK_EXT` (7) | speed/diff |
+| mmvk | Q4_K / Q5_K / Q6_K matmuls of 1-8 tokens keep the activations in registers across several weight rows; the matmuls that read one input go out as one launch.  The dot product of each weight block with the activations is llama.cpp's own (`vecdotq.cuh`, from v6).  On when llama-server verifies drafts.  IQ4_XS / IQ4_NL / MXFP4 take it too (from v5.4), and NVFP4 (from v5.5); their values change: [lossy parts](#lossy-parts).  Q8_0 weights with K of 4096 or more and 512 rows or more (from v8), each output summed in the order of the stock k-split kernel | `FRANK_MMVK` (2), `FRANK_MMVK_EXT` (23) | speed/diff |
 | Gated DeltaNet verification | each slot keeps two recurrent-state planes (after its last batch, and the one that batch started from) and per-token replay factors instead of one full state per draft token; a partly rejected draft is replayed.  About 1 GiB less VRAM with 2 slots on Qwen3.8-27B.  After a verify batch the state after it is not written: the next batch always starts from the state the batch started from and replays the accepted tokens, also when all were accepted (0.1-0.5% less time per step).  The verify kernel reads and writes the state with non-temporal hints.  A speculative checkpoint (llama-server's save of the state before a draft longer than the snapshots) replays a pending rollback once, in one graph per device, and asking for the state's size replays nothing (from v7: the save 17.8 → 2.5 ms).  Off with `LLAMA_RS_REPLAY=1` (llama.cpp's replay, rdna-boosts' since r400) | `FRANK_RS_ANCHOR` (on), `FRANK_RS_REPLAY_ALL` (on), `FRANK_GDN_NT` (on) | memory, speed |
-| fused decode | the draft model's convolution, the Gated DeltaNet convolution state, the norm before quantization in registers; one empty block against the gfx1201 grid stall on mmvk.  The output norm with the SiLU gate is rdna-boosts' since r353 (sent from here; `GGML_CUDA_FUSE_GDN_NORM_GATE_SILU`) | switches in [SWITCHES.md](SWITCHES.md); `GGML_CUDA_GRID_STALL_PAD` (rdna-boosts') | speed |
+| fused decode | the draft model's convolution, the Gated DeltaNet convolution state, the norm before quantization in registers; the Gated DeltaNet output norm inside its gate's Q8_1 kernel for a SiLU gate too (Qwen3.x); the convolution and its state store as one kernel per decode / verify step; one empty block against the gfx1201 grid stall for mmvk, the row lookups, the FA stream-k fixup and the q / k norm pair | switches in [SWITCHES.md](SWITCHES.md); `FRANK_FUSE_GDN_NORM_GATE_SILU`, `FRANK_GDN_CONV_STORE`, `FRANK_GRID_STALL_PAD` (on) | speed |
 | int2 draft head | the DFlash2 draft model's output layer is scored from a resident int2 copy of its weight (asymmetric, 64 values per group); the best 512 of each column are recomputed through mmvk, bit for bit as the plain path computes them, and the rest are set to -inf.  When the true top 16 is not among the 512, only that draft changes, never the verified output.  About 2% less time per step and 0.4 GiB more VRAM (outside `--fit`; if it cannot be allocated the plain path stays).  On with one RDNA4 GPU | `FRANK_HEAD_INT2` (on) | speed |
+| own small kernels | the Q8_1 activation cache, an RMS norm writing the next matmul's Q8_1 rows (with its residual ADD), gated products and gated norms writing Q8_1, the Gated DeltaNet gate / beta pair, the prefill's narrow-row norm.  Our own code in place of RB's, with the same bits | `FRANK_OWN_FUSE` (on) | speed |
+| k-split verify tail | the k-split matvec of a verify batch sums its partial results by halving, all rows at once | — | speed |
+| moved recurrent cells | a recurrent cell moved within or out of a batch keeps its rollback snapshot and bound | `FRANK_RS_MOVED_OUT_ROLLBACK` (on) | fix |
+| Q8_1 correction sums | the fused kernels that write Q8_1 rows store the scale times the sum of the rounded values, as `quantize_q8_1` does (official llama.cpp #31247; RB's kernels too) | — | fix |
+| Q8_1 cache key | the activation cache takes only views at their source's own address, so two offset views of one tensor no longer share an entry | — | fix |
 
 v7.2 / v7.3 (rdna-boosts r424 / r440): r417 removed the rollback windows of the Gated DeltaNet convolution state, which the
 verification above reads; J3 restores them, with the slot order built once per graph and device.  r437 / r438 restored the
@@ -245,6 +283,8 @@ convolution layer).
 | part | what | switch | type |
 |---|---|---|---|
 | reasoning guard | an end of turn sampled inside the reasoning becomes the reasoning's end tag (`</think>`), so the model writes its answer instead of leaving it in the reasoning with an empty reply.  Nothing before that point changes; when it fires the model usually writes the answer again (leave room in `max_tokens`) | `FRANK_REASONING_GUARD` (on) | guard |
+| exact top-k | when the samplers ahead of top-k change only a small, known set of tokens (logit biases, a penalties window) and the k-th token is strictly ahead of the next, only those k tokens go through the sampler chain: the same tokens | `FRANK_FAST_TOPK` (on) | speed |
+| backend sampler reserved once | setting or removing a backend sampler reserves the compute buffers again only when they were not reserved for one at least as wide | `FRANK_BACKEND_SAMPLER_RESERVE_ONCE` (on) | speed |
 
 - Reference: N. Muennighoff et al., "s1: Simple test-time scaling", arXiv:2501.19393, 2025 (budget forcing ends the reasoning
   by appending its end delimiter).
@@ -260,6 +300,9 @@ Where drafts come from, how wide they are, and how they are accepted.
 | n-gram from the prompt | with `ngram-mod`, each sequence looks up n-gram drafts only in its current prompt, in a table with a key check; any draft the table gives is used and goes ahead of DFlash2 (ngram-mod's n-min defaults to 1 here instead of the release's 48).  For rewriting whole files | `FRANK_SPEC_NGRAM_PROMPT_ONLY` (on with `ngram-mod`); `--spec-ngram-mod-n-min` still sets the floor | speed/trade-off |
 | lenience | sampled drafts accepted with probability min(1, p / (l·q)) instead of min(1, p / q); only at temperature > 0 (see [Lossy parts](#lossy-parts)) | `FRANK_SPEC_LENIENCE` or the request field `frank_spec_lenience` (off; e.g. `0.8663`) | sampling |
 | MTP hidden rows on the device (from v4) | with an MTP draft (a model's own MTP layer, as Qwen4's), the draft reads the target's hidden rows in place from a device buffer instead of from a copy read back to the host; rdna-boosts' `LLAMA_MTP_DEV_ROWS`, on by default here | `LLAMA_MTP_DEV_ROWS` (on; `0` or `FRANK_ALL=0`: the host copy) | speed |
+| speculative checkpoint on the device | the target's speculative checkpoint (saved before a verify whose draft is longer than the rollback window) stays in VRAM with one GPU and room for it: a save and a restore are device copies | `FRANK_SERVER_SPEC_CKPT_DEVICE` (on) | speed |
+| layer inputs copied early | the copy of each layer input a DFlash2 draft reads is made right after that layer, so the input is free from there on (the target's compute buffer 757 → 625 MiB at `-ub 2048`); the target's compute buffers are reserved with those copies in place | `FRANK_LAYER_INP_EARLY` (on) | memory |
+| prompt tail for the draft | a DFlash draft whose every layer has a sliding window ingests only the prompt rows it can see | `FRANK_DFLASH_INGEST_TAIL` (on) | speed |
 
 - Code: llama.cpp's `ngram-mod` (MIT) is the copy mechanism the prompt-only table builds on.
 - References: Y. Leviathan, M. Kalman, Y. Matias, "Fast Inference from Transformers via Speculative Decoding", ICML 2023,
@@ -282,13 +325,15 @@ How a step goes to the GPU.
 |---|---|---|---|
 | GPU-resident loop | with a DFlash2 draft model (from v13; with an MTP draft, n-gram drafts alone or no draft model the host path runs), a step's sampling, draft acceptance (with J4's guard, J5's lenience and J3's verification), the next input and the KQ mask are made on the device; server requests and two sequences in one step run in it.  The host checks every step it reads back (the position moved, the last token, the recurrent state's cell; for a greedy sequence also that the emitted tokens are the target's, with end-of-generation tokens masked as the loop masks them for a request with `ignore_eos`); on a mismatch the loop stops and the host path takes over | `FRANK_STEP_LOOP` (on with one GPU, a ROCm one, on Linux and Windows; off with several GPUs), `FRANK_STEP_LOOP_SEQ2` (on), `FRANK_DEVICE_INPUT_MAPPED` (on), `FRANK_STEP_CHECK` (on); rdna-boosts' `LLAMA_DEVICE_INPUT` follows the loop when unset | speed, guard |
 | cells the loop writes | the KV cells of the tokens the loop accepts get their M-RoPE positions (both 2-D coordinates equal to the position, as the host path writes a text token).  rdna-boosts derives a prompt's KQ mask on the device only when every cell's 2-D position is its position; before this, a later prompt on a sequence the loop had written fell back to an ordinary mask built at run time (slower, and allocated outside the derived mask's reserve).  Qwen3.8-27B: a 6,001-token second-turn prompt 5.53 → 3.52 s, and no 0.25 GiB VRAM growth.  That prompt's values move in the last digits (the derived and the ordinary mask are not bit-identical), as a first turn's prompt already ran | — | speed/diff |
+| official fusions | fusions go through official llama.cpp's `fusion.cu`: this repo's dispatch first, then official matchers for the chains it leaves (yielding to mmvk's weights, K1's matmuls and the Gated DeltaNet anchors).  Official's new Gated DeltaNet chain fusions stay off | `FRANK_FUSE_OFFICIAL` (on), `FRANK_FUSE_OFFICIAL_GDN` (off) | speed |
+| large host inputs | a graph split's large input from host memory is copied before the split runs, not asynchronously from a buffer the CPU part may rewrite | `FRANK_SCHED_ASYNC_LARGE_HOST_INPUT=1` restores the asynchronous copy | fix |
 
 The loop gives greedy output identical to the host path; at temperature > 0 the draft model's placement can change a token,
 as on the host path.  A tied token embedding (a model without an output weight) is not mapped: it stays in VRAM as the
-output layer, one copy for both.  Graphs of 9-16 tokens on the host path are rdna-boosts' since r326
-(`GGML_CUDA_GRAPH_MAX_TOKENS`).  The step slab's per-sequence ring of sliding-window cells is made only for the draft
-model the loop drives; a target model with sliding-window layers keeps llama.cpp's own layout.  rdna-boosts' K/V-rows
-attention (r359, opt-in) stays off while the loop or its slab is switched on: they use the dense mask.
+output layer, one copy for both.  Graphs of up to 16 tokens on the host path: RB's (`GGML_CUDA_GRAPH_MAX_TOKENS`, 16 by default
+here).  With RB's graphs, a verify graph without a recurrent-state copy starts the loop as before.  The step slab's per-sequence ring of sliding-window cells is made only for the draft
+model the loop drives; a target model with sliding-window layers keeps llama.cpp's own layout.  RB's K/V-rows
+attention (opt-in) stays off while the loop or its slab is switched on: they use the dense mask.
 
 - References: R. Hasan,
   N. Korobov, R. Kobus, H. Huang, D. Mehra, "NVIDIA TensorRT-LLM Now Supports Recurrent Drafting for Optimizing LLM
@@ -307,6 +352,7 @@ attention (r359, opt-in) stays off while the loop or its slab is switched on: th
 | state copies guarded | a prompt-cache save running on the copy stream reads its sequence where it was when the save began, but a batch of two or more other sequences can move that sequence's recurrent cell (the gather of a hybrid model's recurrent memory swaps out the cell in its range) and corrupt the saved state.  Such a batch, and a memory update, first wait for the copy.  With one or two slots it never acts | `FRANK_STATE_COPY_GUARD` (on) | fix |
 | pinned pools | prompt-cache states and checkpoints live in pinned host memory sized at startup from the tensor shapes, copied straight to and from the device | `FRANK_SERVER_CACHE_PINNED`, `FRANK_SERVER_CKPT_PINNED` | speed |
 | checkpoints on the batch grid | checkpoints are cut at batch starts, so a shared prefix is split the same way whatever follows it: a request continued from the cache gives the same output as one run from scratch | `FRANK_SERVER_CKPT_ALIGN` (on) | fix |
+| huge pages for the prompt cache | a new prompt-cache buffer of 64 MiB or more is faulted in as 2 MiB transparent huge pages: zero-filling a 3.5 GiB slot state took 1.6-1.7 s in 4 KiB pages, about 0.4 s | `FRANK_SERVER_CACHE_HUGEPAGE` (on, Linux) | speed |
 
 - References: R. Pan et al., "Marconi: Prefix Caching for the Era of Hybrid LLMs", MLSys 2025, arXiv:2411.19379 (recurrent
   states kept at chosen prefix positions, at a chunk boundary for chunked models); the SGLang Team, "Towards Deterministic
@@ -362,60 +408,44 @@ the memory pool on Qwen3.8-27B.  `FRANK_KQ_BLAS_EXT_CHECK=1` compares every new 
 ## C0001-C0004 defaults and one server check
 
 Small changes to code that is not ours: three defaults set to the values the measurements above use, and one server check.
-`FRANK_ALL=0` keeps rdna-boosts' behavior for all four; a value set for the variable itself still wins.
+`FRANK_ALL=0` keeps RB's behavior for all four; a value set for the variable itself still wins.
 
 | patch | what | switch | type |
 |---|---|---|---|
 | C0001 | Linux: ROCm's `HSA_USERPTR_FOR_PAGED_MEM=0` is set before the runtime starts ([README](README.md#run-and-switches)): pinned host buffers are allocated by the driver instead of as pageable pages registered with the GPU, so swapping or compaction no longer stops the process's GPU queues | `HSA_USERPTR_FOR_PAGED_MEM` (`0` here; set it to keep another value) | speed |
-| C0002 | the HIP compute-buffer margin defaults to 5 % (rdna-boosts: 10 %): 5 % covered every set of live tensors measured on one gfx1201 card | `GGML_COMPUTE_BUFFER_MARGIN_PCT` (`5` here) | memory |
-| C0003 | llama-server's prefill duty defaults to off (rdna-boosts: 16): with 16, a 32K prompt next to a decoding slot took 80 % longer; with it off the prompt runs at full speed and the decoding slot waits for it | `LLAMA_SERVER_PREFILL_DUTY` (`1` here) | speed/trade-off |
+| C0002 | the HIP compute-buffer margin defaults to 5 % (RB: 10 %): 5 % covered every set of live tensors measured on one gfx1201 card | `GGML_COMPUTE_BUFFER_MARGIN_PCT` (`5` here) | memory |
+| C0003 | llama-server's prefill duty defaults to off (RB: 16): with 16, a 32K prompt next to a decoding slot took 80 % longer; with it off the prompt runs at full speed and the decoding slot waits for it | `LLAMA_SERVER_PREFILL_DUTY` (`1` here) | speed/trade-off |
 | C0004 | a request to continue an empty final assistant message is rejected with 400, as one with tool calls already is: the prompt would otherwise end after the previous turn with no assistant header, and some models (Qwen4-35B-A3B) then end at once | none (`FRANK_ALL=0`: rendered as upstream) | fix |
 
-## C0005 Qwen4: the sparse attention's visibility with several sequences
+## G1 the model scan
 
-rdna-boosts' derived visibility keys for qwen4exp's sparse attention (`GGML_QSA_DERIVED_VIS`, on by default) hold one
-visibility per KV stream, built for the sequence of the stream's first token.  With a unified KV cache (`--kv-unified`) all
-sequences share one stream, so when one batch holds tokens of several sequences (a verification with an MTP draft, a prompt
-next to another slot's decode), a token of one sequence reads another sequence's cells: an answer about one prompt talks
-about another prompt served at the same time.  C0005 keeps the kq mask (one row per token, with the token's own sequence) in
-a context with a unified cache and more than one sequence; other contexts keep the keys.  Without the keys the top-k reads
-the mask unstriped, as the tensor itself, so the scheduler's one device copy of the mask serves every layer (one row view
-per strip and layer would each be copied to the device: 4.4 GiB at `-c 98304`, ub 2048).  Measured on Qwen4-35B-A3B
-UD-Q4_K_XL with 4 slots at `-c 98304`: no request read another's content over 6 rounds of a 16-job mix and 8 rounds of a
-public-text check (stock r440: 8 of 8 rounds), the same text one request at a time, about 0.55 GiB more VRAM.  Reported to
-rdna-boosts: [stew675/llama-cpp-rdna-boosts#445](https://github.com/stew675/llama-cpp-rdna-boosts/issues/445).
+Before a model loads, llama-server checks the GGUF file and its chat template and stops the load on a finding: data in the
+file that its loader never reads (bytes after the tensor data, non-zero padding, encoded metadata), and a chat template
+that adds commands or hidden instructions to the conversation (`--no-model-scan`, `--no-chat-template-scan` turn the
+checks off; `--chat-template-trust <sha256>` skips the template scan for a template whose exact bytes you have reviewed).  It is our pull request #419 to rdna-boosts as rdna-boosts r476 took it in (block 0018: its r469 metadata rules,
+r472's graded template findings and `--chat-template-trust`), with r481's fix for its issue #478 (the rendering probe
+per template); both checks are on by default here.  Type: guard.
 
-| patch | what | switch | type |
-|---|---|---|---|
-| C0005 | a qwen4exp context with a unified KV cache and more than one sequence keeps the kq mask instead of the derived visibility keys; the top-k then takes the mask unstriped | none (it fixes a wrong result; `FRANK_ALL=0` does not turn it off); rdna-boosts' `GGML_QSA_DERIVED_VIS=0` turns the keys off for every context | fix |
+- Code: rdna-boosts (MIT): the changes it made when it took the scan in, and the fix for #478.
+- Reference: A. Fogel, O. Hofman, E. Cohen, R. Vainshtein, "Inference-Time Backdoors via Chat Templates: From LLM Supply
+  Chains to Agentic System Compromise", arXiv:2602.04653, 2026 (commands injected through a model's chat template).
 
-## X2 MoE prefill: the routed experts' matmuls in f16
+## G2 special tokens in tool results stay text
 
-On a MoE model, the routed experts' Q4_K / Q5_K / Q6_K matmuls of a prefill batch (`MUL_MAT_ID`, the single path and the
-gate / up pair) run on one kernel after the routing, in place of the q8_1 quantization of the activations and rdna-boosts'
-routed MMQ kernel.  Each wave reads its weight rows straight into registers and dequantizes them to f16 there: the 4-bit
-value becomes the half 1024 + q (`0x6400 | q`, then 1024 subtracted, exact), and the scale pair is applied in one packed
-half FMA as `load_tiles_q4_K` computes it; a Q6_K value is (q - 32) times its scale.  The activations are the f32 rows of
-the input, rounded once to f16 (gate / up through a small f16 pass, down read in the kernel).  f16 WMMA accumulates in f32
-over the whole row.  A workgroup covers 256 rows for the 32 tokens of one rdna-boosts tile descriptor.  On by default with
-one RDNA4 GPU; experts kept in host memory (`-cmoe`, `-ncmoe`) do not take this path.
+A tool result or the arguments of a tool call is data from outside (a file, a web page, a database row).  A special-token
+string in it (`<|im_end|>`, `</tool_call>`, `<think>`, ...) stays that text: as a token it would end the tool result and
+forge a turn, a tool call or a tool result of its own.  In an assistant's own text the turn boundaries stay text as well.
+The model reads the same characters, and a request without such strings is tokenized exactly as before.
+`FRANK_SERVER_TOOL_TEXT` (on); `FRANK_SERVER_TOOL_TEXT_CENSUS=1` logs one line per request.  Type: guard.
 
-| part | what | switch | type |
-|---|---|---|---|
-| X2F | the kernel above | `FRANK_X2F` (on with one RDNA4 GPU; `0` or `FRANK_ALL=0`: rdna-boosts' MMQ) | speed/diff |
+- Code: llama.cpp (MIT): the input-segment marks of `common` it builds on.
 
-Qwen4-35B-A3B UD-Q4_K_XL: prefill +6.2 % at 32K and +5.6 % at 8K against `FRANK_X2F=0`, decode unchanged.  Kernel time
-per batch of 2,048 tokens: Q4_K gate / up 660 + 37 (quantization) → 550 + 26 (f16 pass) µs, Q5_K down 860 + 79 → 681,
-Q6_K down 1,066 + 77 → 793.  The values change, toward an f32 product: on the model's own activations the NMSE against an
-f32 product is 1.3e-7 to 5.1e-7 (MMQ, whose activations are int8: 0.9e-4 to 4.7e-4); the KLD against a build whose routed
-products are computed in f32 is at the run-to-run floor, as MMQ's (0.79 to 0.97 times the floor, zh / en, 48K-token prefix,
-400 tokens).
+## G3 Windows memory
 
-- Code: llama.cpp (MIT): the routed-expert row ids (`mm_ids_helper`) and the K-quant scale arithmetic (`load_tiles_q4_K`,
-  `dequantize_row_q6_K`) the dequantization follows.  rdna-boosts (MIT): the routed tile descriptors.
-- References: Y. J. Kim, R. Henry, R. Fahim, H. H. Awadalla, "Who Says Elephants Can't Run: Bringing Large Scale MoE Models
-  into Cloud Scale Production", SustaiNLP 2022, arXiv:2211.10017 (expert weights dequantized to FP16 inside the GEMM, the
-  integer put into the FP16 mantissa with `0x6400 | Y` and 1024 subtracted).
+Windows only (not checked on Windows from version `2026121517` on).  The free VRAM llama.cpp sees also asks WDDM, which counts every process's memory (RB's query in
+`wddm-mem.cu`; `GGML_CUDA_WDDM_FREE`, on): HIP's own figure counts only this process, and past the real limit WDDM moves
+memory to shared GPU memory instead of failing.  The available RAM is read as Linux's `MemAvailable` is.  A mapped model
+file's pages are dropped from the working set once they are copied to the device.  Type: memory.
 
 ## Thanks
 

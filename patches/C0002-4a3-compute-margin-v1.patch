@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-cuda/ggml-cuda-arena.cu b/ggml/src/ggml-cuda/ggml-cuda-arena.cu
-index 81c5f8c6a..2ed034005 100644
+index 6a853d4ee..996c0d77b 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda-arena.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda-arena.cu
-@@ -19,8 +19,11 @@ size_t ggml_backend_cuda_buffer_type_get_compute_margin_pct(ggml_backend_buffer_
+@@ -20,8 +20,11 @@ size_t ggml_backend_cuda_buffer_type_get_compute_margin_pct(ggml_backend_buffer_
  #if defined(GGML_USE_HIP)
      static int margin_pct = -1;
      if (margin_pct < 0) {

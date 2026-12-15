@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu b/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
-index 2f0b144d6..fe8aa3242 100644
+index a63597ab0..fdc3accfb 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
-@@ -3521,6 +3521,12 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+@@ -2378,6 +2378,12 @@ int ggml_cuda_own_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * c
              ggml_cuda_lf_kq8_mul_mat_add(*cuda_ctx, cgraph->nodes[i], cgraph->nodes[i + 1])) {
          return 1;
      }
@@ -1629,10 +1629,10 @@ index 3e02937fd..01bc04ab9 100644
 +// GEMM (2M rows in groups of four)
 +void ggml_cuda_lf_mxfp4_to_fp8_frag(const ggml_tensor * src0, const uint8_t * emax, uint8_t * w8, int il, cudaStream_t stream);
 diff --git a/ggml/src/ggml-cuda/unary.cu b/ggml/src/ggml-cuda/unary.cu
-index b5d7a464c..fb6b0df58 100644
+index 2c55e0661..e006e767e 100644
 --- a/ggml/src/ggml-cuda/unary.cu
 +++ b/ggml/src/ggml-cuda/unary.cu
-@@ -787,6 +787,12 @@ void ggml_cuda_op_unary_gated(ggml_backend_cuda_context & ctx, ggml_tensor * dst
+@@ -744,6 +744,12 @@ void ggml_cuda_op_unary_gated(ggml_backend_cuda_context & ctx, ggml_tensor * dst
      }
  }
  
@@ -1646,10 +1646,10 @@ index b5d7a464c..fb6b0df58 100644
      ggml_cuda_op_unary_gated<op_relu>(ctx, dst);
  }
 diff --git a/ggml/src/ggml-hip/CMakeLists.txt b/ggml/src/ggml-hip/CMakeLists.txt
-index 48d051f23..b0ddc0669 100644
+index b3bf854dc..de85c8598 100644
 --- a/ggml/src/ggml-hip/CMakeLists.txt
 +++ b/ggml/src/ggml-hip/CMakeLists.txt
-@@ -265,3 +265,44 @@ if (FRANK_HIPBLASLT)
+@@ -254,3 +254,44 @@ if (FRANK_HIPBLASLT)
          message(STATUS "FRANK_HIPBLASLT: hipBLASLt not found, FRANK_KQ_BLAS compiled out")
      endif()
  endif()

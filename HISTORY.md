@@ -3,6 +3,51 @@
 Every update of this repository, newest first.  The short table is in the [README](README.md#history).  Written with
 Claude (AI).
 
+## 2026-12-15: Official llama.cpp as the base, dense models only
+
+Version `2026121517`.  Every patch file is new.
+
+- **The base is official llama.cpp** `4a32c88fe` instead of an rdna-boosts release.  The rdna-boosts code the groups
+  build on is RB ([`patches/rb/`](patches/rb)): release r453 for dense models on RDNA4, as one patch, with rdna-boosts'
+  license, a notice, and a header in every hand-written file it adds or changes; it includes rdna-boosts r457's fix for
+  its issue #418.  Nothing else is fetched ([BUILD.md](BUILD.md)).
+- **Dense models only.**  X2 (the MoE experts' prefill) and C0005 (Qwen4 with several sequences) are removed, and
+  Qwen4-35B-A3B leaves [Performance](README.md#performance).  For MoE models use rdna-boosts itself, which took X2 in.
+  Left out of RB as well: what rdna-boosts wrote only for MoE models, Qwen4's experimental layers, RDNA2 / RDNA3, the
+  experimental tensor split, the staging of host weights, the MMB kernels, and two chunked Gated DeltaNet kernels ported
+  from libr4d.
+- **The groups**: J1 v8, J2 v19 (its parts a and b in one file), J3 v10, J4 v3, J5 v6, J6 v15, J7 v5; FW1 v6 and
+  C0001-C0004 v1 as before; G1, G2 and G3 v1 new.  What the groups took in since `2026120721`
+  ([STRUCTURE.md](STRUCTURE.md)):
+  - Our earlier pull requests to rdna-boosts, which it had taken in, now in the groups: the band skips fully masked KV
+    groups and takes 128-dim heads above a work threshold, the KV-group bitmap is built once per graph, a hybrid model's
+    derived mask is reused (J1); TQ1_0 / TQ2_0 on the GPU, the GLU in place (J2); the k-split verify tail by halving,
+    the Gated DeltaNet convolution store in one kernel, its output norm in the SiLU gate, rollback fixes for recurrent
+    cells that move (J3); an exact top-k fast path, a backend sampler reserved once (J4); the target's speculative
+    checkpoint on the device, the layer inputs a DFlash draft reads copied early, the prompt tail for a sliding-window
+    draft (J5); a large host input copied before its split runs (J6); huge pages for the prompt cache (J7); special-token
+    strings in tool data kept as text (G2); Windows memory (G3); and the model scan (G1) as rdna-boosts took it in.
+  - Our own code in place of RB's kernels, with the same bits: the KV store fusion (J1), the Gated DeltaNet prefill
+    dispatch and convolution (J2), the small fused kernels and the Q8_1 activation cache (J3); RB's code stays as the
+    `0` arm of `FRANK_OWN_KVW`, `FRANK_OWN_GDN`, `FRANK_OWN_FUSE`.
+  - Fusions go through official llama.cpp's `fusion.cu` (J6).  Mmvk takes Q8_0 weights too (J3).
+  - The Q8_1 correction sums of the fused kernels as official llama.cpp's #31247 writes them (J3 and RB): it changes the
+    output of the batches MMQ takes ([lossy parts](STRUCTURE.md#lossy-parts)).
+- **Windows**: from this version on nothing is built or checked on Windows (the Windows test machine's card has moved to
+  the Linux one); the Windows notes, the workflow and the package files come from earlier versions.
+- **Switches**: the 24 that kept the names they had while rdna-boosts carried them are `FRANK_*` names now, and an old
+  name set only warns; RB's own switches are listed too ([SWITCHES-RB.md](SWITCHES-RB.md)).
+- **Checked** (Qwen3.8-27B UD-Q4_K_XL unless named): the big retest of 2026-12-14 on this line (the tree before the
+  rename of the switches, which is checked separately below).  Two slots, 16 mixed requests: no error; every group off
+  gives the same text as official llama.cpp with RB alone (three ERP-style conversations); 4 slots, 16 requests, in turn
+  and at once: no error, no loop, valid tool-call JSON, the same text when run again; two
+  prompts in one batch part from one-at-a-time only at near ties; 48K-token Chinese and English greedy decoding against
+  the previous line: the first different token at a near tie.  Against the previous line on the same card: prefill
+  +1.1 to +2.2 % (ERP 16 / ERP 26 / 32K), decode time per step -0.5 % (8K) and -0.1 % (110K).  The rename of the
+  switches: the builds before and after it give the same 48 greedy tokens, log-probs and top-3 on an ERP-style
+  request, and each old name set logs its warning.  Performance measured again on 2026-12-15 ([README](README.md#performance)): Qwen3.8-27B
+  UD-Q5_K_M prefill 3028 / 2871 t/s and decode 69.9 / 61.6 t/s at 8K / 32K, MXFP4 3274 / 3080 and 87.9 / 75.6.
+
 ## 2026-12-07: J2 v17.4 (part a)
 
 Version `2026120721`.  J2 v17.4 (part a); the other files as in `2026120715`.

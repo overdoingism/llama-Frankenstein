@@ -1,0 +1,19 @@
+RB: code from rdna-boosts in this patch set
+
+RB-4a3-dense-v1.patch carries code copied or modified from rdna-boosts (https://github.com/stew675/llama-cpp-rdna-boosts):
+rdna-boosts r453 (tag v18-8e821c729-r453) for dense models, with the issue #418 amendment of rdna-boosts r457 (tag
+v18-8e821c729-r457), carried onto official llama.cpp 4a32c88fe.
+
+That code is under the MIT License, Copyright (c) 2026 stew675 and the rdna-boosts contributors.  LICENSE in this
+directory is rdna-boosts' license text, unchanged.  Each hand-written file the RB patch adds or changes says so in
+its first lines; the FlashAttention instance files that generate_cu_files.py writes come from rdna-boosts with the
+generator, whose header says so.
+
+Not included: rdna-boosts r453 also carries two chunked Gated DeltaNet kernels ported from libr4d, which radiance
+(Apache-2.0) now ships: gated_delta_net_chunked_bf16.cu and gated_delta_net_chunked_bf16_gfx11.cu.  The RB patch
+leaves both out, so it contains no code from radiance or libr4d, and no radiance licence applies to it.  Two
+comments in the hybrid all-reduce (allreduce-hip.cu) cite radiance's fence discipline for fine-grained peer VRAM:
+an idea, not copied code.
+
+rdna-boosts' own NOTICE describes their whole delivery, the libr4d kernels above included, so it is not reproduced
+here: those parts of it do not apply to this patch.

@@ -1,10 +1,14 @@
 llama-Frankenstein for Windows, AMD gfx1201 (Radeon AI PRO R9700, RX 9070 / 9070 XT)
 ====================================================================================
 
-llama.cpp + llama-cpp-rdna-boosts + the patches of https://github.com/overdoingism/llama-Frankenstein, built for gfx1201
-only, with the ROCm 10.0.0 runtime DLLs and the hipBLASLt kernels for gfx1201 included.  Other GPUs: use rdna-boosts
-directly (this package's speed-ups are RDNA4-only).  An RX 9060 XT (gfx1200) is RDNA4 too but untested here: build it
-yourself (BUILD.md in the repository; an AI assistant can do it for you).
+Official llama.cpp + the patches of https://github.com/overdoingism/llama-Frankenstein (which carry code from
+llama-cpp-rdna-boosts), built for gfx1201 only, with the ROCm 10.0.0 runtime DLLs and the hipBLASLt kernels for gfx1201
+included.  The speed-ups are for dense models on RDNA4.  MoE models and other GPUs: use llama-cpp-rdna-boosts
+(https://github.com/stew675/llama-cpp-rdna-boosts) directly.  An RX 9060 XT (gfx1200) is RDNA4 too but untested here:
+build it yourself (BUILD.md in the repository; an AI assistant can do it for you).
+
+Not checked on Windows from version 2026121517 on: nothing is built or tested on Windows any more, and these notes
+come from earlier versions.
 
 Run
 ---
@@ -47,6 +51,6 @@ Compare the SHA-256 of the zip with the .sha256 file (PowerShell: Get-FileHash <
 gh attestation verify <zip> --repo overdoingism/llama-Frankenstein (it was built by the repository's GitHub Actions
 workflow from the public sources).
 
-Licenses: LICENSES.txt (llama.cpp, rdna-boosts, frankenstein-wmma, this repository: MIT; the ROCm components: MIT, BSD,
+Licenses: LICENSES.txt (llama.cpp, the rdna-boosts code in the RB patches, frankenstein-wmma, this repository: MIT; the ROCm components: MIT, BSD,
 Apache 2.0 with LLVM exceptions).  No warranty.  Written with Claude (AI).
 

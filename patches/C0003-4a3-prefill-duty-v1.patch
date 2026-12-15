@@ -1,8 +1,8 @@
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 79764b1ac..2d3da3847 100644
+index 99f9d2e52..8e63396d6 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -1276,7 +1276,9 @@ private:
+@@ -1273,7 +1273,9 @@ private:
      const int32_t prefill_duty = [] {
          const char * e = getenv("LLAMA_SERVER_PREFILL_DUTY");
          if (e == nullptr) {

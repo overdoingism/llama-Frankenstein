@@ -15,11 +15,13 @@ and their KLD: [STRUCTURE.md](STRUCTURE.md#lossy-parts).
 
 | variable | values | what it does |
 |---|---|---|
-| `FRANK_FA_FP8`<br>(default on, RDNA4) | `1`, `0` | **Lossy.**  Prefill flash attention in fp8, from a `q8_0` cache (head 64 / 128 / 256) or a `q8_0r` cache (head 256): batches of 32 tokens or more over 512 or more KV cells, GQA 1-8, no sinks / ALiBi / softcap.  Where it runs (every GPU RDNA4) it also makes rdna-boosts' `GGML_CUDA_FA_STAGE_MAX_MB` default to 1 ([related](#related-not-from-this-repo)). |
+| `FRANK_FA_FP8`<br>(default on, RDNA4) | `1`, `0` | **Lossy.**  Prefill flash attention in fp8, from a `q8_0` cache (head 64 / 128 / 256) or a `q8_0r` cache (head 256): batches of 32 tokens or more over 512 or more KV cells, GQA 1-8, no sinks / ALiBi / softcap.  Where it runs (every GPU RDNA4) it also makes RB's `GGML_CUDA_FA_STAGE_MAX_MB` default to 1 ([RB](#rb-the-rdna-boosts-code)). |
 | `FRANK_FA_Q8R`<br>(default on) | `1`, `0` | The decode / verify attention kernel of the `q8_0r` KV cache (`-ctk q8_0r -ctv q8_0r`): head 256, GQA up to 6, 1-31 query rows, RDNA4.  Its split points are fixed, so decoding a token and verifying it in a draft give the same numbers.  `0`: the op runs on f16 copies of K and V instead.  Not bit-identical to the `q8_0` kernels (within the floor).  With `-ctk q8_0r -ctv q8_0r`, a layer this kernel does not take (a head size other than 256, more than 6 query heads per KV head, attention sinks) keeps a `q8_0` cache and logs it, so its attention runs on the `q8_0` kernels instead of on f16 copies. |
-| `FRANK_FA_Q8R_PACKED`<br>(default `1`) | `1`, `2`, `0` | With a `q8_0r` cache: which batches of 9-31 tokens at the start of the cache keep the ordinary (packed) KQ mask, so the `q8_0r` kernel takes them, instead of rdna-boosts' mask derived on the device, with which they run on f16 copies of K and V.  `1`: a draft's verification (a batch whose every token is an output; an embedding request's or an MTP model's prompt too); `2`: also a prompt's tail; `0`: none (as before J1 v6).  With J6's loop a verification already runs on the `q8_0r` kernel; without it (several GPUs, `FRANK_STEP_LOOP=0`) `1` gives a long n-gram draft's verification that kernel.  Not bit-identical to the f16 path (within the floor). |
+| `FRANK_FA_Q8R_PACKED`<br>(default `1`) | `1`, `2`, `0` | With a `q8_0r` cache: which batches of 9-31 tokens at the start of the cache keep the ordinary (packed) KQ mask, so the `q8_0r` kernel takes them, instead of RB's mask derived on the device, with which they run on f16 copies of K and V.  `1`: a draft's verification (a batch whose every token is an output; an embedding request's or an MTP model's prompt too); `2`: also a prompt's tail; `0`: none (as before J1 v6).  With J6's loop a verification already runs on the `q8_0r` kernel; without it (several GPUs, `FRANK_STEP_LOOP=0`) `1` gives a long n-gram draft's verification that kernel.  Not bit-identical to the f16 path (within the floor). |
 | `FRANK_FA_BAND_SPLIT`<br>(default on) | `1`, `0` | With a `q8_0` cache on RDNA4: a draft-verification batch of 9-16 query rows (two slots of a unified KV cache verifying at once, or a long n-gram draft) runs as two halves of at most 8 rows through the decode / verify kernel instead of the generic one; each row gets the result a batch of 8 rows or fewer gives (not bit-identical to the generic kernel).  From `FRANK_FA_BAND_SPLIT_MIN_KV` KV cells (`8192`; `0` = any length).  A `q8_0r` cache does not need it (its kernel takes up to 31 rows). |
-| `GGML_CUDA_FA_KQ_BLOCKS_REUSE`<br>(default on here) | `1`, `0` | rdna-boosts' switch (r327; opt-in there): the attention layers of one graph evaluation share one KQ block table (the mask's KV-group bitmap) instead of each building its own.  The same output.  This set turns it on by default.  Measured: no difference on Linux; on Windows about +0.3 % decode with 2 slots and a parked 26K-token slot.  `GGML_CUDA_FA_KQ_BLOCKS_CENSUS=1` logs how often the table was built and reused ([related](#related-not-from-this-repo)). |
+| `FRANK_FA_KQ_BLOCKS_REUSE`<br>(default on) | `1`, `0` | The attention layers of one graph evaluation share one KQ block table (the mask's KV-group bitmap) instead of each building its own.  The same output.  Measured: no difference on Linux; on Windows about +0.3 % decode with 2 slots and a parked 26K-token slot.  `FRANK_ALL=0` turns it off.  `FRANK_FA_KQ_BLOCKS_CENSUS=1` logs how often the table was built and reused ([diagnostics](#diagnostics-normally-unset)). |
+| `FRANK_FA_BAND_SKIP`<br>(default on) | `1`, `0` | The decode / verify band skips the KV groups that every row of the batch masks (the other slots' cells of a unified cache).  The same output.  It needs RB's mask scan (`GGML_CUDA_FA_MASK_SKIP`, [RB](#rb-the-rdna-boosts-code)). |
+| `FRANK_FA_BAND_WMMA_H128`<br>(default: by the work test) | `0`, `1` | 128-dim heads in the decode / verify band (5-7 query heads per KV head folded to 8): unset, a layer goes there once its KV cells times the passes it saves reach `FRANK_FA_BAND_H128_MIN_WORK` ([tuning](#tuning-normally-unset)); `0` never; `1` for every 128-dim shape it can take.  Other sums than the tile kernel's.  Qwen3.8-27B (head 256) does not use it. |
 
 ### J2 prefill
 
@@ -36,24 +38,32 @@ and their KLD: [STRUCTURE.md](STRUCTURE.md#lossy-parts).
 | `FRANK_KQ_BLAS_TAIL`<br>(opt-in, default off; `own` with `FRANK_KQ_BLAS=fp8b`) | `own` (or `1`), `mmq`, `0` | **Changes values, toward K1 `f16`.**  K1 `fp8` only: the last 256 tokens (`FRANK_KQ_BLAS_TAIL_N`) of a long prompt run in a batch of their own, below the size K1 takes, so the recurrent state the prompt leaves and the keys and values the first reply token reads are not computed through K1's fp8.  `own`: that batch through the own f16 GEMM (weight types it does not take stay on MMQ); `mmq`: through MMQ.  Long enough: `FRANK_KQ_BLAS_TAIL_MIN_CTX`, `auto` (the default) or a prompt length in tokens; `auto` takes a prompt when the tail costs at most `FRANK_KQ_BLAS_TAIL_BUDGET` percent (`4.5`) of its new tokens' prefill time, from a measurement at load (about 6-8K new tokens on Qwen3.8-27B; 8192 prompt tokens if it could not be measured).  Measured: it takes back 26 % of the fp8 error the generation path sees (KLD against K1 `f16`, 11 segments, UD-Q5_K_M, 8K prompts) for 87.7 ms per prompt. |
 | `FRANK_FP8_POW2`<br>(default on) | `1`, `0` | **Changes values.**  The fp8 scales of the prefill activations (K1 `fp8` and M4) and of F8's Q / K / V are powers of two: the largest value a scale is taken from is rounded up to 448·2^k.  With the scale amax / 448, the whole fp8 grid of a batch (K1: every activation of the batch; F8: a KV head, a group of 32 V channels, a query row) moves whenever its largest value moves, so a tiny difference upstream changes the rounding of values far from the one that moved; with a power-of-two scale the grid stays put until the largest value crosses a power of two, and e4m3 keeps its relative precision (the largest value lands in (224, 448] instead of at 448).  The same prefill speed; against a clean reference (K1 `f16`, F8 off, an f16 cache) the KLD at 17 positions where replies part on small differences is slightly lower (mean 0.0074 → 0.0066).  `0`: the scales before J2 v15. |
 | `FRANK_KQ_BLAS_OUT16`<br>(opt-in, default off) | `1`, `0` | **Changes values, toward K1 `f16`.**  K1 `fp8` only: the output projections of both attentions (`attn_output`, and Gated DeltaNet's `ssm_out`) run in f16, through the own f16 GEMM where it takes the weight type and K1 `f16`'s hipBLASLt GEMM otherwise.  Their inputs are the attention outputs, rounded to fp8 just before they are added to the residual stream: the place where K1 fp8 amplifies a small difference most.  In f16 that amplification is about halved, and the KLD against an all-f16 run at the same 17 positions falls from 0.0092 to 0.0052 (mean); prefill -5.0 / -4.4 / -3.4 % at 8K / 32K / 110K (Qwen3.8-27B UD-Q4_K_XL, 2 slots); decode does not reach K1. |
-| `FRANK_GDN_OWN`<br>(default on) | `1`, `0` | Chunked Gated DeltaNet prefill (RDNA4, 128-dim heads) on this repo's own WMMA kernel instead of rdna-boosts' chunked kernel; values differ within the floor.  `0` (or `FRANK_ALL=0`): rdna-boosts' kernel as released, and the prefill conv writes f32 rows for it. |
+| `FRANK_GDN_OWN`<br>(default on) | `1`, `0` | Chunked Gated DeltaNet prefill (RDNA4, 128-dim heads) on this repo's own WMMA kernel; values differ within the floor.  `0`: the batches it would take run on the sequential kernel (exact, slower).  With `FRANK_OWN_GDN=0` or `FRANK_ALL=0` RB's dispatch runs, which takes the fp32 chunked kernel. |
+| `FRANK_TQ`<br>(default on) | `1`, `0` | TQ1_0 / TQ2_0 (ternary) weights on the GPU: their matmuls (bit-identical to the CPU backend's x86 AVX2 path) and row lookups.  `0`: the weights stay in host memory and the CPU runs them. |
+| `FRANK_TQ_FUSE`<br>(default on) | `1`, `0` | One-token TQ1_0 / TQ2_0 graphs: gate + up + SwiGLU as one launch, a matmul with its residual ADD as one launch, two or three matmuls of one input as one launch (the V / K projections move next to the Q projection so they can join).  The same output. |
+| `FRANK_GLU_INPLACE`<br>(default on) | `1`, `0` | A GLU may take its gate's memory when nothing else reads the gate, so an FFN's gate, up and GLU output are not all live at once (about 150 MiB less compute buffer at `-ub 2048` on Qwen3.8-27B).  The same output; `FRANK_ALL=0` leaves it on. |
 
 ### J3 decode / verify
 
 | variable | values | what it does |
 |---|---|---|
 | `FRANK_MMVK`<br>(default `2`) | `0`-`4` | Q4_K / Q5_K / Q6_K matmuls of 1 to 8 tokens (decode and draft verification) run a kernel that keeps the activations in registers across several weight rows.  `2`: also launches the matmuls that read the same input (gate + up, q + k + v, DeltaNet qkv + z) as one kernel; `1`: one launch each (same numbers, about 1% slower).  `1` and `2` are on only when llama-server verifies drafts (a draft model, MTP or an n-gram type): one-token decode alone is 1-1.6% faster on the stock kernel.  `3` / `4` are the same, always.  RDNA4 only.  The log prints `mmvk on (...)` or `mmvk off (...)`.  Not bit-identical to the stock kernel (float summation order); decode and verification give the same results as each other. |
-| `FRANK_MMVK_EXT`<br>(default `7`) | bit mask | `1`: grouped launches may mix weight types (bit-identical to same-type groups).  `2`: IQ4_XS / IQ4_NL / MXFP4 through mmvk too (values change; on UD-Q4_K_XL -0.5 to -0.8 % per decode / verify step; the measurements under [STRUCTURE.md](STRUCTURE.md#lossy-parts)).  `4`: NVFP4 through mmvk too (values change).  `3` keeps NVFP4 on its stock kernel (the default of J3 v5.4); `1` keeps all four types there (the default before J3 v5.4). |
+| `FRANK_MMVK_EXT`<br>(default `23`) | bit mask | `1`: grouped launches may mix weight types (bit-identical to same-type groups).  `2`: IQ4_XS / IQ4_NL / MXFP4 through mmvk too (values change; on UD-Q4_K_XL -0.5 to -0.8 % per decode / verify step; the measurements under [STRUCTURE.md](STRUCTURE.md#lossy-parts)).  `4`: NVFP4 through mmvk too (values change).  `16`: Q8_0 weights with K of 4096 or more and 512 rows or more, each output summed as the stock k-split kernel sums it (the same output).  `7` keeps Q8_0 on its stock kernel (the default of J3 v7), `3` NVFP4 too, `1` all five types (the default before J3 v5.4). |
 | `FRANK_RS_ANCHOR`<br>(default on) | `1`, `0` | qwen35 / qwen35moe with drafts: each slot keeps two recurrent-state planes (after its last batch, and the one that batch started from) and per-token replay factors instead of one full state per draft token; a partly rejected draft is replayed.  Same output; about 1 GiB less VRAM with 2 slots (0.5 GiB with 1).  Off (with a log line) when a recurrent layer is on a device other than the CPU or a CUDA / ROCm GPU. |
 | `FRANK_RS_REPLAY_ALL`<br>(default on) | `1`, `0` | With `FRANK_RS_ANCHOR`: after a verify batch that keeps replay factors, the state after the batch is not written; the next batch always starts from the state the batch started from and replays the accepted tokens, also when all were accepted.  Same output; 0.1-0.5% less time per step (less memory traffic). |
 | `FRANK_GDN_NT`<br>(default on) | `1`, `0` | The Gated DeltaNet verify kernel reads the recurrent state and writes its per-token snapshots with non-temporal hints, so they do not push the next matmuls' weights out of the cache.  Same values. |
 | `FRANK_HEAD_INT2`<br>(default on with one GPU, an RDNA4 one) | `1`, `0` | The DFlash2 draft model's output layer is scored from an int2 copy of its weight; the best 512 of each column (`FRANK_HEAD_INT2_R`) are recomputed through mmvk, bit for bit as the plain path computes them.  When the true top 16 is not among them, only that draft changes, never the verified output.  About 2% less time per step; about 0.4 GiB more VRAM, **outside `--fit`** (if it cannot be allocated, the plain path stays and the log says so).  Acts only where mmvk runs (with `FRANK_MMVK=0` it builds no copy).  `1` forces it with several GPUs. |
+| `FRANK_FUSE_GDN_NORM_GATE_SILU`<br>(default on) | `1`, `0` | The Gated DeltaNet output norm is computed inside its gate's Q8_1 kernel for a SiLU gate too (Qwen3.x), not only for a sigmoid one.  The same output.  `0` keeps the fusion to the sigmoid gate. |
+| `FRANK_GRID_STALL_PAD`<br>(default on, RDNA4) | `0`, `1` | One empty block for the launches of mmvk, the row lookups, the flash-attention stream-k fixup and the q / k norm pair whose block count is a multiple of 256 or whose work-item count is a multiple of 65536, which on gfx1201 wait 6-10 µs before they start.  No value changes.  Any value but `0` pads on every HIP GPU; `FRANK_ALL=0`: never.  RB's `GGML_CUDA_GRID_STALL_PAD` covers RB's own launches ([RB](#rb-the-rdna-boosts-code)). |
+| `FRANK_RS_MOVED_OUT_ROLLBACK`<br>(default on) | `1`, `0` | A recurrent cell moved out of a batch's range keeps its rollback bound, so a later rollback of it is accepted.  `0`: upstream's rule. |
 
 ### J4 sampling
 
 | variable | values | what it does |
 |---|---|---|
 | `FRANK_REASONING_GUARD`<br>(default on) | `1`, `0` | When the model samples an end of turn inside its reasoning block, the block's end tag (`</think>`) is emitted instead and generation goes on, so the answer lands in the reply instead of the reasoning.  Nothing before that point changes; it never shortens the reasoning, and a reply cut by `max_tokens` is left as it is.  When it fires the model usually writes its answer again after the reasoning (leave room in `max_tokens`), and the log prints `emitting the end tag`.  Needs a template whose reasoning end tag ends with one token (Qwen's `</think>`); otherwise the log says it is off. |
+| `FRANK_FAST_TOPK`<br>(default on) | `1`, `0` | Exact top-k: when the samplers ahead of top-k change only a small, known set of tokens (the logit biases and a penalties window) and the k-th best token is strictly above the next, only those k tokens go to the sampler chain (with their raw logits: the chain still applies the bias and penalties itself) instead of the whole vocabulary.  The same tokens; otherwise the full path.  `FRANK_ALL=0` leaves it on. |
+| `FRANK_BACKEND_SAMPLER_RESERVE_ONCE`<br>(default on) | `1`, `0` | Setting or removing a backend sampler (`--backend-sampling`) reserves the compute buffers again only when they were not reserved with a sampler at least as wide for that sequence.  `0`: every time. |
 
 ### J5 speculative decoding
 
@@ -64,7 +74,10 @@ and their KLD: [STRUCTURE.md](STRUCTURE.md#lossy-parts).
 | `FRANK_SPEC_ALIGN_CUT`<br>(default on) | `1`, `0` | The cut to the shortest draft, and the raise of DFlash2's width to a draft another drafter already made, which it relies on.  `0`: unequal drafts are left to the ubatch split, as in the release. |
 | `FRANK_SPEC_NGRAM_PROMPT_ONLY`<br>(default on) | `1`, `0` | Only with `ngram-mod`.  Each sequence looks up n-gram drafts only in its current prompt, in its own table with a key check; generated tokens are not added.  With it, `--spec-ngram-mod-n-min` defaults to 1 (any draft the table gives is used).  `0`: upstream's shared table without the check (and its n-min default). |
 | `FRANK_SPEC_LENIENCE`<br>(opt-in, default `1` = exact) | a number between 0 and 1 | **Lossy.**  With sampled drafts (llama.cpp's own `--spec-draft-sampling probabilistic`) and a request temperature above 0, a drafted token is accepted with probability min(1, p / (l·q)) instead of min(1, p / q); the rest of the verification is unchanged, so no token becomes more than 1/l times as likely as under the model.  The request field `frank_spec_lenience` sets it per request.  No effect at temperature 0 or with greedy drafts.  What `0.8663` did to speed and quality: [STRUCTURE.md](STRUCTURE.md#lossy-parts). |
-| `LLAMA_MTP_DEV_ROWS`<br>(rdna-boosts'; default on here, J5 v4) | `1`, `0` | With an MTP draft (a model's own MTP layer, as Qwen4's): the draft reads the target's hidden rows in place from a device buffer instead of from a copy read back to the host.  `0` or `FRANK_ALL=0`: the host copy, rdna-boosts' default.  The startup log says which (`target h rows on the device: yes`). |
+| `LLAMA_MTP_DEV_ROWS`<br>(RB's; default on here, J5 v4) | `1`, `0` | With an MTP draft (a model's own MTP layer, as Qwen4's): the draft reads the target's hidden rows in place from a device buffer instead of from a copy read back to the host.  `0` or `FRANK_ALL=0`: the host copy, RB's default.  The startup log says which (`target h rows on the device: yes`). |
+| `FRANK_SERVER_SPEC_CKPT_DEVICE`<br>(default on) | `1`, `0` | The target's speculative checkpoint (the one saved before a verify whose draft is longer than the rollback window) is kept in VRAM when the target is on exactly one GPU and that GPU has the state's size plus 512 MiB free at the slot's first checkpoint; a save and a restore are then device copies (about 0.15 ms for Qwen3.8-27B's 150 MiB).  Otherwise, or with `0`, host memory.  Context checkpoints are not touched. |
+| `FRANK_LAYER_INP_EARLY`<br>(default on) | `1`, `0` | The copy of each layer input a DFlash2 draft reads is made right after that layer instead of at the end of the graph, so the input is free from there on (the target's compute buffer 757 → 625 MiB on Qwen3.8-27B at `-ub 2048`).  The same values.  `0`: at the end, as upstream. |
+| `FRANK_DFLASH_INGEST_TAIL`<br>(default on) | `1`, `0` | A DFlash draft whose every layer has a sliding window ingests only the prompt rows it can see.  The same drafts.  `0`: every prompt row. |
 
 ### J6 step issue
 
@@ -79,12 +92,13 @@ and their KLD: [STRUCTURE.md](STRUCTURE.md#lossy-parts).
 
 | variable | values | what it does |
 |---|---|---|
-| `FRANK_STATE_ASYNC_BANDS`<br>(default on with one device) | `1`, `0` | A state above rdna-boosts' `LLAMA_STATE_ASYNC_MAX_MIB` (256) is copied through the pinned stage one band at a time instead of tensor by tensor.  Same bytes.  `1` forces it with several devices, where a `-sm tensor` split may not serve the bands. |
+| `FRANK_STATE_ASYNC_BANDS`<br>(default on with one device) | `1`, `0` | A state above RB's `LLAMA_STATE_ASYNC_MAX_MIB` (256) is copied through the pinned stage one band at a time instead of tensor by tensor.  Same bytes.  `1` forces it with several devices, where a `-sm tensor` split may not serve the bands. |
 | `FRANK_SERVER_CKPT_ASYNC`<br>(default on) | `1`, `0` | Context checkpoints are copied to host memory on a worker thread; every task waits for the copy before it touches the slot. |
 | `FRANK_SERVER_CACHE_ASYNC`<br>(default on) | `1`, `0` | When a task takes over a slot while another slot is working, the slot's previous prompt is copied to the prompt cache (pinned entries) on a stream of its own, so the other slots go on decoding instead of waiting for the copy; the new task waits for it.  The data saved is the same; the new prompt may start an iteration later, so the batches it shares, and with K1 `fp8` a word, can change.  With a recurrent state (Qwen3.x and other hybrid models) and three or more slots the next switch keeps the save safe (J7 v3 saved synchronously there; J7 v3.1 no longer does). |
 | `FRANK_STATE_COPY_GUARD`<br>(default on) | `1`, `0` | While a state save is still copying on its own stream, a batch of two or more sequences, or a memory update, waits for the copy first: such a batch can move the saving sequence's recurrent cell and corrupt the save.  It changes no value and stays on with `FRANK_ALL=0`; with one or two slots it never acts. |
 | `FRANK_SERVER_CACHE_PINNED`, `FRANK_SERVER_CKPT_PINNED`<br>(default `100%` each) | `N%`, a number (MiB), `N%,MiB` (the smaller), `0` = off | At startup (on a background thread) the server allocates one pinned host-memory pool for the prompt cache (`N%` of `--cache-ram`) and for the context checkpoints (`N%` of all the checkpoints the context can hold), and saves and restores straight between them and the GPU.  **It takes host RAM**: with the README's command ([Run and switches](README.md#run-and-switches)) on Qwen3.8-27B, 8 GiB for the prompt cache and 5.3 GiB for the checkpoints, capped to the smaller of half the RAM minus 2 GiB and three quarters of the free RAM.  Same text and draft counts with the pools on and off. |
 | `FRANK_SERVER_CKPT_ALIGN`<br>(default on) | `1`, `0` | The checkpoint near the end of a prompt (4 + `n_ubatch` tokens before it) is made at the start of the batch that holds it, so a prompt is cut into batches only at the batch size, at user-message breaks and before its last 4 tokens: a request continued from the prompt cache gives the same output as one run from scratch.  `0`: the release's cut (the batches, and so a long prompt's numbers, depend on where the cache ends). |
+| `FRANK_SERVER_CACHE_HUGEPAGE`<br>(default on, Linux) | `1`, `0` | A new prompt-cache state buffer of 64 MiB or more is faulted in as 2 MiB transparent huge pages (madvise) instead of 4 KiB pages: a 3.5 GiB slot state took 1.6-1.7 s to zero-fill on a Ryzen 9 3900X, about 0.4 s in huge pages.  `0`: 4 KiB pages. |
 
 ### FW1 K1's and M4's GEMMs from frankenstein-wmma
 
@@ -99,38 +113,39 @@ it the two switches do nothing.
 ### C0001-C0004 defaults and one server check
 
 Three defaults of code that is not ours, set to the values the measurements use, and one server check.  Each variable set
-by you wins; `FRANK_ALL=0` keeps rdna-boosts' default for the variable you leave unset, and its behavior for C0004.
+by you wins; `FRANK_ALL=0` keeps RB's default for the variable you leave unset, and its behavior for C0004.
 
 | variable | values | what it does |
 |---|---|---|
 | `HSA_USERPTR_FOR_PAGED_MEM`<br>(ROCm's; `0` by default here on Linux, C0001) | `0`, `1` | Set before the runtime starts.  `0`: pinned host buffers are allocated by the driver and stay put, so swapping or compaction no longer stops the process's GPU queues ([README](README.md#run-and-switches)).  Not on Windows. |
-| `GGML_COMPUTE_BUFFER_MARGIN_PCT`<br>(rdna-boosts'; `5` by default here, C0002) | a percentage | The margin added to the HIP compute buffer (rdna-boosts: 10). |
-| `LLAMA_SERVER_PREFILL_DUTY`<br>(rdna-boosts'; `1` by default here, C0003) | `1` = off, a number | rdna-boosts' prefill duty: how much a prompt yields to slots that are decoding (rdna-boosts: 16).  With 16 a 32K prompt next to a decoding slot took 80 % longer; with `1` it runs at full speed and the decoding slot waits. |
+| `GGML_COMPUTE_BUFFER_MARGIN_PCT`<br>(RB's; `5` by default here, C0002) | a percentage | The margin added to the HIP compute buffer (RB: 10). |
+| `LLAMA_SERVER_PREFILL_DUTY`<br>(RB's; off by default here, C0003) | a number; below `2` = off | RB's prefill duty: how much a prompt yields to slots that are decoding (RB: 16).  With 16 a 32K prompt next to a decoding slot took 80 % longer; off, it runs at full speed and the decoding slot waits. |
 | (none; C0004) | | A request to continue an empty final assistant message is rejected with 400, as one with tool calls is.  `FRANK_ALL=0`: rendered as upstream (the prompt then ends with no assistant header). |
 
-### X2 MoE prefill
+### G1-G3 outside the inference steps
 
 | variable | values | what it does |
 |---|---|---|
-| `FRANK_X2F`<br>(default on with one GPU, an RDNA4 one; off with several GPUs) | `1`, `0` | On a MoE model, the routed experts' Q4_K / Q5_K / Q6_K prefill matmuls on one kernel in f16 (weights dequantized in registers, f32 activations rounded once to f16, f16 WMMA with f32 sums), in place of the q8_1 quantization and rdna-boosts' routed MMQ kernel.  Changes values, toward an f32 product.  Other types, the fused SwiGLU path and experts in host memory stay on MMQ.  `0` or `FRANK_ALL=0`: rdna-boosts' MMQ. |
-
-### C0005 Qwen4 with several sequences
-
-| variable | values | what it does |
-|---|---|---|
-| (none; C0005) | | With `--kv-unified` and more than one sequence, Qwen4's sparse attention keeps the kq mask instead of rdna-boosts' derived visibility keys, which let a token of one sequence read another sequence's cells (about 0.5 GiB more at `-c 98304` with 4 slots).  It fixes a wrong result, so `FRANK_ALL=0` does not turn it off.  Without `--kv-unified` the keys are right and stay on.  rdna-boosts' `GGML_QSA_DERIVED_VIS=0` turns the keys off for every context. |
+| `--no-model-scan`, `--no-chat-template-scan`, `--chat-template-trust SHA256[,...]`<br>(command-line options, G1; both scans on) | | Before a model loads, its file is scanned for data its loader never reads, and its chat template for commands and hidden instructions; a finding stops the load.  The options turn a scan off, or skip the template scan for a template whose exact bytes you have reviewed (its sha256).  Their environment forms are llama.cpp's `LLAMA_ARG_MODEL_SCAN`, `LLAMA_ARG_CHAT_TEMPLATE_SCAN`, `LLAMA_ARG_CHAT_TEMPLATE_TRUST`. |
+| `FRANK_SERVER_TOOL_TEXT`<br>(default on, G2) | `1`, `0` | A special-token string (`<\|im_end\|>`, `</tool_call>`, `<think>`, ...) in a tool result or a tool call's arguments, and a control-token string in assistant text (unless `--special`), stays text: it cannot end the tool result or forge a turn.  The model reads the same characters; a request without such strings is tokenized as before.  Where the marks cannot reach the tokenizer (a multimodal prompt, a vocab that is not byte-level BPE, a template that rewrote them) the string is broken with a space after its first character.  `0`: off. |
+| `GGML_CUDA_WDDM_FREE`<br>(RB's; default on, Windows, G3) | `1`, `0` | The free VRAM llama.cpp sees is the smaller of HIP's figure (this process only) and WDDM's (every process).  `0`: HIP's figure. |
 
 ## Turning everything off
 
 `FRANK_ALL=0` (exactly `0`): every switch above that you leave unset defaults to off, so every part that changes values
-or the order of work is off; a switch you set still wins (`FRANK_ALL=0 FRANK_FA_FP8=1` turns on F8 alone).  What stays
-on is bit-identical: the fused kernels and A/B switches listed [below](#ab-switches-normally-unset), the state copies in
-bands and in the background, and the pinned pools.  It also turns off the shared KQ block table
-(`GGML_CUDA_FA_KQ_BLOCKS_REUSE`, as in the release); rdna-boosts' own defaults (`GGML_GLU_INPLACE`,
-`GGML_CUDA_GRAPH_MAX_TOKENS`) stay as they are.  `FRANK_FA_Q8R` stays on too, but only acts on a `q8_0r` cache, which
-plain rdna-boosts does not have.  On r269, `FRANK_ALL=0` with a `q8_0` cache gave the same 512 decoded tokens as plain
-rdna-boosts with the draft model, and a KLD of 0 against it; on r277 and on r295, the same three replies as plain
-rdna-boosts (2026-11-14, 2026-11-17).
+or the order of work is off; a switch you set still wins (`FRANK_ALL=0 FRANK_FA_FP8=1` turns on F8 alone).  It also turns
+off the shared KQ block table (`FRANK_FA_KQ_BLOCKS_REUSE`), this repo's grid-stall padding (`FRANK_GRID_STALL_PAD`), the
+prompt cache in the background (`FRANK_SERVER_CACHE_ASYNC`), and the own rewrites of RB's code (`FRANK_OWN_KVW`,
+`FRANK_OWN_GDN`, `FRANK_OWN_FUSE`, [below](#ab-switches-normally-unset)), so RB's code runs there.  What stays on is
+bit-identical: the fused kernels and A/B switches listed below, the checkpoint copies in the background, the state copies
+in bands, the pinned pools, and `FRANK_FAST_TOPK`, `FRANK_TQ`, `FRANK_TQ_FUSE`, `FRANK_GLU_INPLACE`,
+`FRANK_FUSE_GDN_NORM_GATE_SILU`, `FRANK_LAYER_INP_EARLY`, `FRANK_KQ_MASK_DERIVED_REUSE`,
+`FRANK_BACKEND_SAMPLER_RESERVE_ONCE`, `FRANK_SERVER_TOOL_TEXT`, `FRANK_SERVER_SPEC_CKPT_DEVICE`,
+`FRANK_SERVER_CACHE_HUGEPAGE`, `FRANK_FUSE_OFFICIAL`, `FRANK_FA_BAND_SKIP`, `FRANK_RS_MOVED_OUT_ROLLBACK`,
+`FRANK_DFLASH_INGEST_TAIL`.  RB's own defaults (`GGML_CUDA_GRAPH_MAX_TOKENS` and the others in [RB](#rb-the-rdna-boosts-code))
+stay as they are.  `FRANK_FA_Q8R` stays on too, but only acts on a `q8_0r` cache, which RB alone does not have.  With a
+`q8_0` cache and every group off, the server gives the same text as official llama.cpp with RB alone (three ERP-style
+conversations, 2026-12-14).
 
 ## Tuning (normally unset)
 
@@ -147,6 +162,8 @@ rdna-boosts (2026-11-14, 2026-11-17).
 | `FRANK_HEAD_INT2_R` | `512` | Candidates recomputed exactly per column (16-4096). |
 | `FRANK_DFLASH_ADAPTIVE_COST` (0.035; 0.018 with `q8_0r`), `_JUMP` (0.08; 0.04), `_JUMP_ROWS` (5; 6) | in brackets | The adaptive width's cost model: the cost of one more verified position as a fraction of a step; the extra cost from `_JUMP_ROWS` rows at 110K, scaled with the context. |
 | `FRANK_STEP_KV_HEADROOM` | `1024` | With the loop and a `q8_0r` cache: verify graphs span that many free cells past the used ones, so the loop runs longer before handing back to the host.  `0` = off. |
+| `FRANK_FA_BAND_H128_MIN_WORK` | `20000` | 128-dim heads: the decode / verify band takes a layer once its KV cells times the passes it saves reach this (the crossover measured on gfx1201 sits at 16-25K); `FRANK_FA_BAND_WMMA_H128=1` takes every shape. |
+| `FRANK_GDN_CHUNKED` | the dispatch's rules | `0`: Gated DeltaNet prefill on the sequential kernel only (exact, slower); any other value: chunked wherever the rules allow it. |
 
 ## A/B switches (normally unset)
 
@@ -158,8 +175,26 @@ staging warps), `FRANK_KQ_BLAS_SHARE`, `FRANK_KQ_BLAS_DIRECT`, `FRANK_KQ_BLAS_DI
 `FRANK_GDN_BF16_IN`, `FRANK_NORM_PAIR_WAVE`, `FRANK_NORM_ROWS_ROPE_FWHT`, `FRANK_ROPE_FWHT_WAVE`,
 `FRANK_DFLASH_CONV_FUSED`, `FRANK_RMS_Q8_1_REGS`, `FRANK_STEP_ONE_STREAM`,
 `FRANK_STEP_GRAPH_WIDE`, `FRANK_STEP_SLAB` (on whenever the loop is), `FRANK_SPEC_TRIGGER_STOP` (follows the loop),
-`FRANK_SERVER_CKPT_ALIGN_NEXT`.  `FRANK_MXFP4_CFG` and `FRANK_MXFP4_SPLITK` are experiments of M4's `fp8` mode.  Do not
+`FRANK_SERVER_CKPT_ALIGN_NEXT`, `FRANK_KQ_MASK_DERIVED_REUSE` (a hybrid model's graph that reads the derived
+KQ mask is reused as a plain model's is), and the parts of the own KV store and Gated DeltaNet convolution:
+`FRANK_KVW_NORM_ROPE`, `FRANK_KVW_MROPE`, `FRANK_KVW_ROT`, `FRANK_KVW_ROT_WRITE`, `FRANK_KVW_ROPE_SET_ROWS`,
+`FRANK_KVW_PLAIN_V`, `FRANK_KVW_QK_PAIR`, `FRANK_GDN_CONV_FUSION` (the family: no direct convolution and no convolution
+store), `FRANK_GDN_CONV_VERIFY`, `FRANK_GDN_CONV_REPLAY`, `FRANK_GDN_CONV_SNAP`, `FRANK_GDN_CONV_DECODE`,
+`FRANK_GDN_CONV_NORM`, `FRANK_GDN_CONV_STORE`.  `FRANK_SCHED_ASYNC_LARGE_HOST_INPUT=1` restores the asynchronous copy of
+a large host input (A/B only: it can corrupt a prefill whose CPU split rewrites its output).  `FRANK_MXFP4_CFG` and `FRANK_MXFP4_SPLITK` are experiments of M4's `fp8` mode.  Do not
 set `FRANK_SLAB_SYNC=0`: it is racy (A/B only).
+
+Three parts replace RB's code with this repo's own, bit for bit; `0` (or `FRANK_ALL=0`) runs RB's code, which then reads
+its own `GGML_CUDA_*` switches (with the own part on, a set one of those logs that it has no effect).  The last two choose
+which fusions official llama.cpp's matchers take:
+
+| variable | what it does |
+|---|---|
+| `FRANK_OWN_KVW` (on) | The K / V cache-write fusions: the Q / K RMS norm and RoPE kernels with or without the KV rotation and the K / V cache rows, their graph matching, and the `q8_0` / `q8_0r` cache-row write. |
+| `FRANK_OWN_GDN` (on) | The Gated DeltaNet prefill dispatch (which kernel takes which batch), the Gated DeltaNet convolution kernels and their matching. |
+| `FRANK_OWN_FUSE` (on) | The fused small kernels (an RMS norm or a gated product writing the next matmul's Q8_1 rows, the Gated DeltaNet gate / beta pair, the narrow-row norm) and the per-graph Q8_1 activation cache. |
+| `FRANK_FUSE_OFFICIAL` (on) | Official llama.cpp's fusion matchers run after this repo's own (where none of ours matched).  `0`: not tried; what they would fuse runs unfused. |
+| `FRANK_FUSE_OFFICIAL_GDN` (off) | `1`: official llama.cpp's Gated DeltaNet chain fusions (its #33868 / #34076) and their node moves too.  Off, so this repo's own Gated DeltaNet fusions keep the graph they match. |
 
 ## Diagnostics (normally unset)
 
@@ -177,6 +212,15 @@ set `FRANK_SLAB_SYNC=0`: it is racy (A/B only).
 | `FRANK_HEAD_INT2_CHECK=1` (`_CHECK_K`, 16) | Every int2 head call also computes the exact logits and logs, every 64 calls, the columns whose exact top-K was not all among the candidates (with `GGML_CUDA_DISABLE_GRAPHS=1`). |
 | `FRANK_STEP_AUDIT=1` | With the loop on, the device-side acceptance is always re-run for greedy host steps and compared (a mismatch is logged).  `1` also has the device write each host step's inputs for the step slab to compare, logs the counts every 64 steps, and works with the loop off. |
 | `FRANK_STEP_DEBUG=1` (`2`, `3`: more) | The loop's bound inputs, hand-backs and run counts (WARN level).  Without it, a lasting reason the loop does not run (the drafter, a sampler) is logged once at INFO; `2` logs every reason, also the ones that come and go between steps (the prompt being processed, a pending draft). |
+| `FRANK_FA_KQ_BLOCKS_CENSUS=1` | Logs, per GPU context when it is freed, how often the KQ block table was built, reused and declined. |
+| `FRANK_OWN_KVW_PARTS=<mask>`, `FRANK_OWN_GDN_PARTS=<mask>`, `FRANK_OWN_FUSE_PARTS=<mask>` | Narrow an own part to some of its pieces, to bisect a difference (KVW: 1 rotation kernels, 2 plain norm and RoPE kernels, 4 cache-row write, 8 matching; GDN: 1 dispatch, 2 convolution kernels, 4 convolution matching; FUSE: 1 norm → Q8_1, 2 gated product → Q8_1, 4 gate / beta, 8 narrow-row norm, 16 Q8_1 cache).  The log prints the mask in use. |
+| `FRANK_GDN_TAIL=0` | Tests only: the chunked Gated DeltaNet batch keeps no sequential tail (a rollback into such a batch would read a slot nothing wrote). |
+| `FRANK_KVW_CHECK=1` | Every K / V cache-write launch also runs the kernel it replaces into scratch; the bytes are compared on the device (slow). |
+| `FRANK_KVW_DEBUG=1`, `FRANK_GDN_CONV_DEBUG=1` | One line per fused form and shape (KVW), or why a Gated DeltaNet convolution was or was not fused. |
+| `FRANK_FUSE_OFFICIAL_TRACE=1` | One warning per distinct op chain an official matcher took. |
+| `FRANK_FUSE_GDN_NORM_GATE_CENSUS=1`, `FRANK_TQ_CENSUS=1`, `FRANK_SERVER_TOOL_TEXT_CENSUS=1` | Counts: the norm-gate decisions and the TQ paths per GPU context when it is freed; one tool-text line per request. |
+| `FRANK_FAST_TOPK_SELFCHECK=1` (`2`: control arm) | The exact top-k fast path is checked against a full-vocabulary pass and a mismatch is logged; `2` swaps the two best tokens so the check must fire.  `FRANK_FAST_TOPK_CENSUS=1`: per sampler, how many samples took the fast path. |
+| `FRANK_GRID_STALL_PAD_DEBUG=1` | One line per padded or refused launch, naming the site. |
 
 ## Old names
 
@@ -185,12 +229,10 @@ the same name after the prefix became `FRANK_*` (`GGML_LF_KQ_BLAS` → `FRANK_KQ
 `LLAMA_RS_ANCHOR` → `FRANK_RS_ANCHOR`, `GGML_LF_ALL` → `FRANK_ALL`).  An old name is no longer read; the server warns at
 startup when one is set.
 
-On r327 (2026-11-21) three parts moved to rdna-boosts, which now reads its own names: `FRANK_FA_KQ_BLOCKS_REUSE` →
-`GGML_CUDA_FA_KQ_BLOCKS_REUSE` (on by default here), `FRANK_FA_KQ_BLOCKS_CENSUS` → `GGML_CUDA_FA_KQ_BLOCKS_CENSUS`,
-`FRANK_GRAPH_MAX_TOKENS` → `GGML_CUDA_GRAPH_MAX_TOKENS` (the server warns when an old one is set), and `FRANK_GLU_INPLACE`
-→ `GGML_GLU_INPLACE` (no warning).  Removed with what they switched (the server warns when one is set): 6g's
-`FRANK_KQ_BLAS_GLU16` and `FRANK_KQ_BLAS_GLU16_ALGOS`, and `FRANK_GDN_NORM_SILU_FP8` / `_DEBUG` (the Gated DeltaNet output
-norm and SiLU gate kernel that wrote fixed fp8 activations).
+On r327 (2026-11-21) `FRANK_GRAPH_MAX_TOKENS` → `GGML_CUDA_GRAPH_MAX_TOKENS` (RB's now; the server warns when the old one
+is set).  Removed with what they switched (the server warns when one is set): 6g's `FRANK_KQ_BLAS_GLU16` and
+`FRANK_KQ_BLAS_GLU16_ALGOS`, and `FRANK_GDN_NORM_SILU_FP8` / `_DEBUG` (the Gated DeltaNet output norm and SiLU gate kernel
+that wrote fixed fp8 activations).
 
 On J2 v10 (2026-11-22) `FRANK_KQ_BLAS_OWN_BMF` and `FRANK_KQ_BLAS_OWN_TN` are no longer read (no warning): the rewritten
 own f16 GEMM takes `FRANK_KQ_BLAS_OWN_SHAPE` instead.
@@ -201,25 +243,39 @@ when one is set: `FRANK_KQ_BLAS_FIXED`, `_FIXED_N`, `_FIXED_MIN_B`, `_FIXED_MIN_
 `_FIXED_PRODUCER`, `_FIXED_NOF32`.  Every K1 batch takes its own scales, as `FRANK_KQ_BLAS_FIXED=0` did (why:
 [STRUCTURE.md](STRUCTURE.md#lossy-parts)).
 
-On J3 v5.3 (2026-11-26) the Gated DeltaNet output norm fused with its SiLU gate moved to rdna-boosts, which reads its own
-name: `FRANK_FUSE_GDN_NORM_GATE_SILU` → `GGML_CUDA_FUSE_GDN_NORM_GATE_SILU` (on by default).  From J7 v2.1 the server
-warns when the old one is set.
+On 2026-12-14 the switches that kept the names they had while rdna-boosts carried those parts (R0004-R0028 and two
+earlier pull requests) are `FRANK_*` names again, and the server warns when an old name is set:
+`GGML_CUDA_FA_KQ_BLOCKS_REUSE` / `_CENSUS` → `FRANK_FA_KQ_BLOCKS_REUSE` / `_CENSUS`, `GGML_CUDA_FUSE_GDN_NORM_GATE_SILU` /
+`_CENSUS` → `FRANK_FUSE_GDN_NORM_GATE_SILU` / `_CENSUS`, `GGML_CUDA_TQ`, `_TQ_CENSUS`, `_TQ_FUSE` → `FRANK_TQ`,
+`FRANK_TQ_CENSUS`, `FRANK_TQ_FUSE`, `GGML_HIP_FA_BAND_H128_MIN_WORK`, `GGML_HIP_FA_BAND_WMMA_H128` →
+`FRANK_FA_BAND_H128_MIN_WORK`, `FRANK_FA_BAND_WMMA_H128`, `GGML_CUDA_FA_BAND_SKIP` → `FRANK_FA_BAND_SKIP`,
+`GGML_GLU_INPLACE` → `FRANK_GLU_INPLACE`, `GGML_SCHED_ASYNC_LARGE_HOST_INPUT` → `FRANK_SCHED_ASYNC_LARGE_HOST_INPUT`,
+`GGML_LF_FAST_TOPK`, `_CENSUS`, `_SELFCHECK` → `FRANK_FAST_TOPK`, `FRANK_FAST_TOPK_CENSUS`, `FRANK_FAST_TOPK_SELFCHECK`,
+`LLAMA_BACKEND_SAMPLER_RESERVE_ONCE`, `LLAMA_KQ_MASK_DERIVED_REUSE`, `LLAMA_LAYER_INP_EARLY`, `LLAMA_DFLASH_INGEST_TAIL`,
+`LLAMA_RS_MOVED_OUT_ROLLBACK` → `FRANK_` and the same, `LLAMA_SERVER_CACHE_HUGEPAGE`, `LLAMA_SERVER_SPEC_CKPT_DEVICE`,
+`LLAMA_SERVER_TOOL_TEXT`, `_CENSUS` → `FRANK_SERVER_` and the same.  With `FRANK_OWN_KVW` / `FRANK_OWN_GDN` on, the
+`GGML_CUDA_*` switches of the code they replace act only with the own part off (a warning names the `FRANK_*` switch).
+
+## RB the rdna-boosts code
+
+RB's own switches keep rdna-boosts' names; every one of them, what it does and which defaults this repository changes:
+[SWITCHES-RB.md](SWITCHES-RB.md).  The ones closest to this repository's parts:
+
+| variable | what it does |
+|---|---|
+| `GGML_CUDA_FA_STAGE_MAX_MB` | Cap (MiB) of the flash-attention F16 staging copy, which only grows.  Where F8 runs (every GPU RDNA4) and the variable is unset, J1 sets it to 1: the batches F8 does not take (9-31 tokens) then read the cache directly, with the same result and speed, and the copy (about 1.2 GB at 240K context; on Windows it ends up in shared memory) is never made.  An explicit value still wins; `0` means no cap. |
+| `GGML_CUDA_GRAPH_MAX_TOKENS` | The most tokens a batch may have and still be captured as a HIP graph: 16 here (J6; RB's own default is 8), so 9-16-token verify batches (two slots, n-gram drafts) and prefill ubatches are replayed too.  J6's loop captures its step graphs above that. |
+| `GGML_CUDA_FA_MASK_SKIP` | The flash-attention kernels skip 256-cell KV groups that every query row of a tile masks (on; `0` turns it off, for the `q8_0r` kernel too).  `FRANK_FA_BAND_SKIP` needs it. |
+| `LLAMA_KV_ROWS_DISABLE` | With `--kv-unified`, `0` turns on RB's K/V-rows attention (each sequence reads only its own cells), after a probe; unset or any other value keeps the dense mask (official llama.cpp's default is the other way round).  While J6's loop (`FRANK_STEP_LOOP`, by default with one ROCm GPU and a DFlash2 draft model) or its step slab (`FRANK_STEP_SLAB`) is on, this repo keeps it off, since they use the dense mask, and logs it.  When it is on, J1's `q8_0r` decode / verify kernel, F8 and the 9-16 row halves step aside (a `q8_0r` cache is then read through f16 copies of K and V). |
+| `LLAMA_DFLASH_DEV` | With a DFlash draft the target model's features stay on the GPU (on by default).  `0` forces the host path. |
+| `LLAMA_DEVICE_INPUT` | The input layer on the GPU.  Presence-only (any value, even `0`, turns it on); unset, it follows the GPU-resident loop (J6), which needs it. |
+| `LLAMA_STATE_ASYNC`, `LLAMA_STATE_ASYNC_MAX_MIB` | State copies through a pinned stage (on); with J7 the second is the band size of a large state's copy (256 MiB). |
+| `GGML_CUDA_GRID_STALL_PAD` | The empty blocks against the gfx1201 grid stall for RB's own launches (mul_mat_vec_f, the k-split matvec; on).  This repository's launches read `FRANK_GRID_STALL_PAD` ([J3](#j3-decode--verify)). |
 
 ## Related, not from this repo
 
 | variable | what it does |
 |---|---|
-| `GGML_CUDA_FA_STAGE_MAX_MB` | rdna-boosts: cap (MiB) of the flash-attention F16 staging copy, which only grows.  Where F8 runs (every GPU RDNA4) and the variable is unset, J1 sets it to 1: the batches F8 does not take (9-31 tokens) then read the cache directly, with the same result and speed, and the copy (about 1.2 GB at 240K context; on Windows it ends up in shared memory) is never made.  An explicit value still wins; `0` means no cap. |
-| `GGML_CUDA_FA_KQ_BLOCKS_CENSUS` | rdna-boosts (r327): `1` logs, per GPU context when it is freed, how often the KQ block table was built and reused. |
-| `GGML_CUDA_GRAPH_MAX_TOKENS` | rdna-boosts (r326): the most tokens a batch may have and still be captured as a HIP graph (16; `8` = the band before r326), so 9-16-token verify batches (two slots, n-gram drafts) and prefill ubatches are replayed too.  Replaces J6's `FRANK_GRAPH_MAX_TOKENS`; `FRANK_ALL=0` no longer lowers it. |
-| `GGML_GLU_INPLACE` | rdna-boosts (r323): a GLU may take its gate's memory when nothing else reads the gate, so an FFN's gate, up and GLU output are not all live at once (about 150 MiB less compute buffer at `-ub 2048` on Qwen3.8-27B); on, `0` off.  Replaces J2's `FRANK_GLU_INPLACE`. |
-| `GGML_CUDA_FUSE_GDN_NORM_GATE_SILU` | rdna-boosts (r353): the Gated DeltaNet output norm fused with its SiLU gate (on; `0` keeps the fusion to the sigmoid gate).  Sent from this repo's J3, which carries no copy of its own since v5.3. |
-| `LLAMA_KV_ROWS_DISABLE` | rdna-boosts (r359): with `--kv-unified`, `0` turns on its K/V-rows attention (each sequence reads only its own cells), after a probe; unset or any other value keeps the dense mask.  While J6's loop is switched on (`FRANK_STEP_LOOP`, by default with one ROCm GPU, a draft model loaded or not) or its step slab (`FRANK_STEP_SLAB`), this repo keeps it off, since they use the dense mask, and logs it: turn the loop off to use it.  When it is on, J1's `q8_0r` decode / verify kernel, F8 and the 9-16 row halves step aside (a `q8_0r` cache is then read through f16 copies of K and V). |
-| `LLAMA_DFLASH_DEV` | rdna-boosts: with a DFlash draft the target model's features stay on the GPU (on by default).  `0` forces the host path. |
-| `LLAMA_DEVICE_INPUT` | rdna-boosts: the input layer on the GPU.  Unset, it follows the GPU-resident loop (J6), which needs it. |
-| `LLAMA_STATE_ASYNC`, `LLAMA_STATE_ASYNC_MAX_MIB` | rdna-boosts: state copies through a pinned stage (on), and the size above which J7 copies in bands (256). |
-| `GGML_CUDA_GRID_STALL_PAD` | rdna-boosts: the empty blocks against the gfx1201 grid stall (on); J3 adds one on mmvk. |
 | `HIPBLASLT_TENSILE_LIBPATH` | hipBLASLt's own: where its kernels are.  Not needed when they are where hipBLASLt looks (on Windows, a `gfx1201` folder next to `llama-server.exe`): [BUILD.md](BUILD.md#pitfalls). |
 | `HIP_VISIBLE_DEVICES` | HIP's own: which GPUs the program sees.  K1's default needs every visible GPU to be a gfx1201, J3's int2 draft head and J6's loop one GPU ([README](README.md#run-and-switches)). |
 | `HSA_USERPTR_FOR_PAGED_MEM` | ROCm's own, Linux.  C0001 sets it to `0` by default ([above](#c0001-c0004-defaults-and-one-server-check)): ROCm then allocates pinned host memory (`hipHostMalloc`, the `ROCm_Host` buffers) through the driver instead of as pageable pages registered with the GPU, which the kernel may swap out or move, stopping every GPU queue of the process until the page is back.  See the [README](README.md#run-and-switches).  Not needed on Windows. |
-

@@ -1,8 +1,8 @@
 diff --git a/common/arg.cpp b/common/arg.cpp
-index 2b125ba66..76dc937dc 100644
+index 14d7ad514..34dc11de6 100644
 --- a/common/arg.cpp
 +++ b/common/arg.cpp
-@@ -4725,12 +4725,13 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+@@ -4571,12 +4571,13 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
      ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_TYPE"));
      add_opt(common_arg(
          {"--spec-ngram-mod-n-min"}, "N",
@@ -17,11 +17,44 @@ index 2b125ba66..76dc937dc 100644
          }
      ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}));
      add_opt(common_arg(
+diff --git a/common/common.cpp b/common/common.cpp
+index 330203485..eb3043d35 100644
+--- a/common/common.cpp
++++ b/common/common.cpp
+@@ -1487,9 +1487,28 @@ common_init_result::common_init_result(common_params & params, bool model_only,
+             return;
+         }
+ 
++        // A drafter that taps the target's intermediate layers (DFlash/DFlash2/DSpark/LiLiCorr/Eagle3, i.e. the
++        // arches whose loader reads `<arch>.target_layers` into `target_layer_ids`) turns the extraction of those
++        // layers' inputs on when it ATTACHES -- after this context and its warm-up.  Preset them now, so the first
++        // graph reserve already sizes the compute buffers for them.  Measured on r405 (27B UD-Q4_K_M +
++        // DFlash2-Q4_K_M, `--spec-type draft-dflash2`): without the preset the target's `ROCm0 compute buffer
++        // size` is 107.84 MiB at load and 118.85 MiB after the first attach, i.e. a second `sched_reserve` at the
++        // first decode.
++        //
++        // READ THE LOADED DRAFT MODEL, never a second parse of its file and never a list of speculative TYPES.
++        // The drafter arch's own loader (src/models/dflash.cpp, eagle3.cpp) is the one place that knows the key,
++        // and a type allow-list here is a second list to keep in sync: the one this replaced named DFLASH and
++        // DSPARK only, so `--spec-type draft-dflash2`/`draft-lilicorr` attached (issue #400's `uses_dft()` half)
++        // but silently took the re-allocating path, while the two types it DID name were exactly the ones that
++        // already worked through the `draft-dflash` alias.  An arch without the key answers 0 layers.
++        const uint32_t n_lids = llama_model_target_layer_ids_n(pimpl->model_dft.get());
++        if (n_lids > 0) {
++            llama_model_set_embeddings_layer_inp_preset(model, llama_model_target_layer_ids(pimpl->model_dft.get()), n_lids);
++        }
+     }
+ 
+     llama_context * lctx = llama_init_from_model(model, cparams);
++    llama_model_set_embeddings_layer_inp_preset(model, nullptr, 0); // only this context: not an MTP draft context made later
+     if (lctx == NULL) {
+         COM_ERR("failed to create context with model '%s'\n", params.model.path.c_str());
+         return;
 diff --git a/common/common.h b/common/common.h
-index 9f1a4831a..7c0b05296 100644
+index e5e50126b..3b931dbf1 100644
 --- a/common/common.h
 +++ b/common/common.h
-@@ -305,6 +305,12 @@ struct common_params_sampling {
+@@ -312,6 +312,12 @@ struct common_params_sampling {
  
      bool backend_sampling = false;
  
@@ -34,7 +67,7 @@ index 9f1a4831a..7c0b05296 100644
      // print the parameters into a string
      std::string print() const;
  };
-@@ -401,6 +407,7 @@ struct common_params_speculative_ngram_mod {
+@@ -406,6 +412,7 @@ struct common_params_speculative_ngram_mod {
  
      int32_t n_max = 64;
      int32_t n_min = 48;
@@ -130,12 +163,12 @@ index 7af92e9dd..3d2958613 100644
 +    uint64_t hash(const entry_t * tokens) const;
  };
 diff --git a/common/sampling.cpp b/common/sampling.cpp
-index d594aae74..bced12df8 100644
+index 121ac5963..be712e2a3 100644
 --- a/common/sampling.cpp
 +++ b/common/sampling.cpp
 @@ -513,6 +513,10 @@ struct common_sampler {
      int64_t dbg_pen     = 0;                     // S2 census: fast-path samples whose penalty window was not empty
-     int64_t dbg_bad     = 0;                     // S2 census: self-check mismatches (GGML_LF_FAST_TOPK_SELFCHECK=1)
+     int64_t dbg_bad     = 0;                     // S2 census: self-check mismatches (FRANK_FAST_TOPK_SELFCHECK=1)
      int     dbg_aff     = 0;                     // S2 census: the largest affected set seen
 +
 +    // params.spec_lenience below 1: drafted tokens accepted only through the lenience, and the sum of log(p / q) over them
@@ -218,10 +251,10 @@ index f19bd27c4..49e56aea2 100644
  std::vector<llama_token> common_sampler_sample_and_accept_n_rejection(struct common_sampler * gsmpl, struct llama_context * ctx, const std::vector<int> & idxs, const llama_tokens & draft, const std::vector<std::vector<llama_token_data>> & draft_q, bool grammar_first = false);
  
 diff --git a/common/speculative.cpp b/common/speculative.cpp
-index ebd1e2619..875475098 100644
+index ab9b1f9d2..081237440 100644
 --- a/common/speculative.cpp
 +++ b/common/speculative.cpp
-@@ -14,6 +14,7 @@
+@@ -16,6 +16,7 @@
  #include "../src/llama-ext.h" // staging API: llama_set_embeddings_nextn_from (used by the MTP prompt-tail ingest)
  
  #include <algorithm>
@@ -281,7 +314,90 @@ index ebd1e2619..875475098 100644
      // (optional) serialize/restore per-seq internal state (e.g. eagle3's deferred boundary).
      virtual bool get_state(llama_seq_id /*seq_id*/, std::vector<uint8_t> & /*data*/) const { return false; }
      virtual void set_state(llama_seq_id /*seq_id*/, const std::vector<uint8_t> & /*data*/) {}
-@@ -1824,6 +1863,43 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+@@ -1112,6 +1151,13 @@ struct common_speculative_impl_draft_dflash : public common_speculative_impl {
+     // block-internal attention
+     bool causal_attn = false;
+ 
++    // every layer of the draft attends over a sliding window of n_swa positions: a prompt row older than the last n_swa
++    // positions of the prompt never reaches a draft, so it is not ingested (FRANK_DFLASH_INGEST_TAIL=0: every row).
++    // Exact because DFlash sets LLAMA_SWA_TYPE_STANDARD unconditionally (src/models/dflash.cpp): the mask is
++    // p1 - p0 >= n_swa, so a prompt's last n_swa positions are exactly the rows a first generation row can attend to.
++    // (A LLAMA_SWA_TYPE_CHUNKED window reaches back to the chunk start -- up to 2*n_swa-1 -- and would need a wider tail.)
++    int32_t                ingest_window = 0;
++    std::vector<llama_pos> ingest_from;
+ 
+     const int32_t * target_layer_ids   = nullptr; // model_dft's extract layer indices
+     uint32_t        target_layer_ids_n = 0;
+@@ -1178,10 +1224,25 @@ protected:
+ 
+         mask_token_id = llama_vocab_mask(llama_model_get_vocab(model_dft));
+ 
++        // FRANK_DFLASH_INGEST_TAIL=0: ingest every prompt row.  DFlash's mask is a strict window, so only the
++        // prompt's last n_swa rows can reach a draft (see the field's comment above).
++        {
++            const char *  e     = getenv("FRANK_DFLASH_INGEST_TAIL");
++            const int32_t n_swa = llama_model_n_swa(model_dft);
++            if ((e == nullptr || atoi(e) != 0) && n_swa > 0 && llama_model_n_layer_swa(model_dft) == llama_model_n_layer(model_dft)) {
++                ingest_window = n_swa;
++            }
++            ingest_from.assign(n_seq, 0);
++        }
++
+         LOG_INF("%s: adding speculative implementation '%s'\n", __func__, common_speculative_type_to_str(type).c_str());
+         LOG_INF("%s: - n_max=%d, n_min=%d, p_min=%.2f\n", __func__, this->params.n_max, this->params.n_min, this->params.p_min);
+         LOG_INF("%s: - block_size=%d, mask_token_id=%d, n_extract=%u\n", __func__,
+                 block_size, mask_token_id, target_layer_ids_n);
++        if (ingest_window > 0) {
++            LOG_INF("%s: - every layer has a %d-position window: a prompt is ingested from its last %d positions\n", __func__,
++                    ingest_window, ingest_window);
++        }
+     }
+ 
+     void init(const dflash_options & opt) {
+@@ -1316,6 +1377,12 @@ public:
+         }
+     }
+ 
++    void set_prompt_end(llama_seq_id seq_id, llama_pos n_prompt) override {
++        if (ingest_window > 0 && seq_id >= 0 && seq_id < (llama_seq_id) n_seq) {
++            ingest_from[seq_id] = std::max<llama_pos>(0, n_prompt - ingest_window);
++        }
++    }
++
+     bool process(const common_batch & batch_in) override {
+         if (batch_in.size() <= 0) {
+             return true;
+@@ -1347,6 +1414,29 @@ public:
+             }
+         }
+ 
++        // prompt rows before the draft's window of the prompt's end are never attended to; a batch left with none (a
++        // long prompt's leading ubatches) returns before the wait on the target, so the target's ubatches stay queued
++        if (ingest_window > 0) {
++            bool any = false;
++            for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
++                while (i_batch_beg[seq_id] >= 0 && i_batch_beg[seq_id] <= i_batch_end[seq_id] &&
++                       batch_in.tokens[i_batch_beg[seq_id]].pos[0] < ingest_from[seq_id]) {
++                    i_batch_beg[seq_id]++;
++                }
++                if (i_batch_beg[seq_id] > i_batch_end[seq_id]) {
++                    i_batch_beg[seq_id] = -1;
++                }
++                // generation reached (a row at the prompt end or later): later position shifts never skip rows
++                if (i_batch_end[seq_id] >= 0 && batch_in.tokens[i_batch_end[seq_id]].pos[0] >= ingest_from[seq_id] + ingest_window) {
++                    ingest_from[seq_id] = 0;
++                }
++                any = any || i_batch_beg[seq_id] >= 0;
++            }
++            if (!any) {
++                return true;
++            }
++        }
++
+         // The draft's cache must stay contiguous with the rows this call ingests: the batch check requires the first
+         // injected position to be the cache's seq_pos_max + 1.  It does NOT stay contiguous on its own, because a
+         // prompt is routinely only partially reused (see spec_draft_align_cache()).  Only the token path: an embedding
+@@ -1803,6 +1893,43 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
      std::vector<std::mt19937> dflash2_rng;
      std::vector<int64_t>      dflash2_seed;
  
@@ -325,7 +441,7 @@ index ebd1e2619..875475098 100644
      common_speculative_impl_draft_dflash2(const common_params_speculative & params, uint32_t n_seq)
          : common_speculative_impl_draft_dflash(params, n_seq, COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2)
      {
-@@ -1838,12 +1914,59 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+@@ -1817,12 +1944,59 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
              /* .dev_features     = */ true,
              /* .nextn_masked     = */ false,
          });
@@ -385,7 +501,7 @@ index ebd1e2619..875475098 100644
          }
  
          common_speculative_impl_draft_dflash::begin(seq_id, prompt);
-@@ -1859,6 +1982,38 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+@@ -1838,6 +2012,38 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
          std::vector<int32_t> i_block_beg(n_seq, -1);
          std::vector<int32_t> n_block    (n_seq,  0);
  
@@ -424,7 +540,7 @@ index ebd1e2619..875475098 100644
          for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
              auto & dp = dparams[seq_id];
              if (!dp.drafting) {
-@@ -1868,8 +2023,10 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+@@ -1847,8 +2053,10 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
              common_sampler_reset(smpls[seq_id].get());
  
              const int32_t n = (int32_t) dp.pos0;
@@ -436,7 +552,7 @@ index ebd1e2619..875475098 100644
              const int32_t n_block_tokens = n_draft + 1;
              i_block_beg[seq_id] = batch.size();
              n_block    [seq_id] = n_block_tokens;
-@@ -1968,6 +2125,18 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+@@ -1947,6 +2155,18 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
                  result.push_back((llama_token) row[predecessor]);
              }
  
@@ -455,7 +571,7 @@ index ebd1e2619..875475098 100644
              if (result.size() < (size_t) params.n_min) {
                  result.clear();
                  if (sample) {
-@@ -1976,6 +2145,97 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+@@ -1955,6 +2175,97 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
              }
          }
      }
@@ -553,7 +669,7 @@ index ebd1e2619..875475098 100644
  };
  
  // LiliCorr: walks the lattice of the scorer over the top-k candidates of the block, which reads the
-@@ -2112,15 +2372,26 @@ public:
+@@ -2091,15 +2402,26 @@ public:
  };
  
  // LLAMA_MTP_DEV_ROWS=1: keep the target's MTP hidden rows in a device buffer and let the drafter read them in place,
@@ -582,7 +698,7 @@ index ebd1e2619..875475098 100644
      }();
      return enabled;
  }
-@@ -2332,7 +2603,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+@@ -2303,7 +2625,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                  llama_set_embeddings_nextn_dev(ctx_tgt, false);
              }
          }
@@ -591,7 +707,7 @@ index ebd1e2619..875475098 100644
          dft_skip.assign(n_seq, false);
      }
  
-@@ -3104,12 +3375,33 @@ struct common_speculative_impl_ngram_map_k : public common_speculative_impl {
+@@ -3074,12 +3396,33 @@ struct common_speculative_impl_ngram_map_k : public common_speculative_impl {
      }
  };
  
@@ -625,7 +741,7 @@ index ebd1e2619..875475098 100644
      // enable trace logging if LLAMA_TRACE is set
      const bool verbose;
  
-@@ -3131,10 +3423,16 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
+@@ -3101,10 +3444,16 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
              uint32_t n_seq)
          : common_speculative_impl(COMMON_SPECULATIVE_TYPE_NGRAM_MOD, n_seq, params.ngram_mod.n_max)
          , params(params.ngram_mod)
@@ -643,7 +759,7 @@ index ebd1e2619..875475098 100644
          SPC_TRC("%s", "adding speculative implementation 'ngram-mod'\n");
          SPC_TRC("- n_match=%d, n_max=%d, n_min=%d\n",
                  this->params.n_match, this->params.n_max, this->params.n_min);
-@@ -3147,14 +3445,27 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
+@@ -3117,14 +3466,27 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
          }
  
          sinfos.resize(n_seq);
@@ -671,7 +787,7 @@ index ebd1e2619..875475098 100644
          const size_t n = mod.get_n();
          if (prompt.size() < n) {
              return;
-@@ -3182,6 +3493,7 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
+@@ -3152,6 +3514,7 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
              common_speculative_draft_params & dparams) {
          auto & sinfo = sinfos[seq_id];
          auto & result = *dparams.result;
@@ -679,7 +795,7 @@ index ebd1e2619..875475098 100644
  
          const auto & prompt = *dparams.prompt;
  
-@@ -3195,7 +3507,7 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
+@@ -3165,7 +3528,7 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
          const size_t n = mod.get_n();
  
          // add new ngrams in chunks
@@ -688,7 +804,7 @@ index ebd1e2619..875475098 100644
              for (size_t i = sinfo.i_last; i < cur_len - n; ++i) {
                  mod.add(prompt.data() + i);
              }
-@@ -3268,9 +3580,11 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
+@@ -3238,9 +3601,11 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
                          SPC_TRC("low acceptance streak (%d) - resetting ngram_mod\n", sinfo.n_low);
                      }
  
@@ -702,7 +818,7 @@ index ebd1e2619..875475098 100644
                  }
              } else {
                  sinfo.n_low = 0;
-@@ -3437,6 +3751,9 @@ struct common_speculative {
+@@ -3407,6 +3772,9 @@ struct common_speculative {
      std::vector<common_speculative_impl *> impl_last;
  
      std::vector<double> synth_probs;
@@ -712,7 +828,7 @@ index ebd1e2619..875475098 100644
  };
  
  static common_ngram_map get_common_ngram_map(
-@@ -4164,6 +4481,7 @@ common_speculative * common_speculative_init(common_params_speculative & params,
+@@ -4120,6 +4488,7 @@ common_speculative * common_speculative_init(common_params_speculative & params,
          /* .impls       = */ std::move(impls),
          /* .impl_last   = */ std::vector<common_speculative_impl *>(n_seq, nullptr),
          /* .synth_probs = */ {},
@@ -720,7 +836,7 @@ index ebd1e2619..875475098 100644
      });
  
      const int32_t n_max_configured = common_speculative_n_max(&params);
-@@ -4253,6 +4571,13 @@ void common_speculative_draft(common_speculative * spec) {
+@@ -4209,6 +4578,13 @@ void common_speculative_draft(common_speculative * spec) {
  
      auto & dparams = spec->dparams;
  
@@ -734,7 +850,7 @@ index ebd1e2619..875475098 100644
      {
          int n_drafting = 0;
  
-@@ -4270,6 +4595,17 @@ void common_speculative_draft(common_speculative * spec) {
+@@ -4226,6 +4602,17 @@ void common_speculative_draft(common_speculative * spec) {
      }
  
      for (auto & impl : spec->impls) {
@@ -752,7 +868,7 @@ index ebd1e2619..875475098 100644
          {
              common_time_meas tm(impl->t_draft_us, !impl->gen_perf);
              impl->draft(dparams);
-@@ -4334,6 +4670,37 @@ void common_speculative_draft(common_speculative * spec) {
+@@ -4290,6 +4677,37 @@ void common_speculative_draft(common_speculative * spec) {
              dp.drafting = false;
          }
      }
@@ -791,10 +907,10 @@ index ebd1e2619..875475098 100644
  
  void common_speculative_accept(common_speculative * spec, llama_seq_id seq_id, uint16_t n_accepted) {
 diff --git a/common/speculative.h b/common/speculative.h
-index 14d30193f..dce78273d 100644
+index 4357c2d5e..e9a261195 100644
 --- a/common/speculative.h
 +++ b/common/speculative.h
-@@ -85,6 +85,10 @@ struct common_speculative_draft_params {
+@@ -87,6 +87,10 @@ struct common_speculative_draft_params {
      // the target's temp and seed, read only when the drafter samples probabilistically
      float    temp = 1.0f;
      uint32_t seed = LLAMA_DEFAULT_SEED;
@@ -806,10 +922,10 @@ index 14d30193f..dce78273d 100644
  
  common_speculative_draft_params & common_speculative_get_draft_params(common_speculative * spec, llama_seq_id seq_id);
 diff --git a/include/llama.h b/include/llama.h
-index 8f81ce1fc..a9e2a00dc 100644
+index 9f9259e09..6ee6d4456 100644
 --- a/include/llama.h
 +++ b/include/llama.h
-@@ -682,6 +682,8 @@ extern "C" {
+@@ -619,6 +619,8 @@ extern "C" {
      //       ref: https://github.com/ggml-org/llama.cpp/pull/17046#discussion_r2503085732
      LLAMA_API uint32_t llama_n_ctx      (const struct llama_context * ctx);
      LLAMA_API uint32_t llama_n_ctx_seq  (const struct llama_context * ctx);
@@ -819,10 +935,35 @@ index 8f81ce1fc..a9e2a00dc 100644
      // WIP r42 (TODO #42): release the context's grow-only compute buffers so the next graph re-reserves
      // them from that graph.  Used to make the MTP draft context reserve lazily (after the target's
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index a1fe7acdb..17cf84283 100644
+index 230af9864..35b97d0f2 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -7107,6 +7107,10 @@ uint32_t llama_n_ctx_seq(const llama_context * ctx) {
+@@ -649,6 +649,11 @@ llama_context::llama_context(
+     cparams.embeddings_nextn_dev     = false;
+     cparams.ctx_state_src            = nullptr;
+     embd_layer_inp.resize(hparams.n_layer() + 1);
++    for (const int32_t lid : model.embeddings_layer_inp_preset) {
++        if (lid >= 0 && (size_t) lid < cparams.embeddings_layer_inp.size()) {
++            cparams.embeddings_layer_inp[lid] = true;
++        }
++    }
+ 
+     cparams.ctx_type          = params.ctx_type;
+     cparams.rope_scaling_type = params.rope_scaling_type;
+@@ -2327,6 +2332,12 @@ void llama_context::set_embeddings_layer_inp(uint32_t lid, bool enable) {
+ 
+     GGML_ASSERT(lid <= model.hparams.n_layer());
+ 
++    if (cparams.embeddings_layer_inp[lid] == enable) {
++        // unchanged (preset at context creation): the reserved graph has it already, and a reserve would free and
++        // allocate all compute buffers again
++        return;
++    }
++
+     cparams.embeddings_layer_inp[lid] = enable;
+ 
+     // note: without this reserve, the draft acceptance drops to zero. not sure why - this is unexpected
+@@ -6828,6 +6839,10 @@ uint32_t llama_n_ctx_seq(const llama_context * ctx) {
      return ctx->n_ctx_seq();
  }
  
@@ -833,11 +974,127 @@ index a1fe7acdb..17cf84283 100644
  uint32_t llama_n_batch(const llama_context * ctx) {
      return ctx->n_batch();
  }
+diff --git a/src/llama-ext.h b/src/llama-ext.h
+index 6b7c5077a..d87f9b895 100644
+--- a/src/llama-ext.h
++++ b/src/llama-ext.h
+@@ -213,6 +213,17 @@ LLAMA_API llama_context * llama_get_ctx_other(struct llama_context * ctx);
+ // model/context data extraction
+ //
+ 
++// number of layers that attend over a sliding window of llama_model_n_swa() positions
++//
++// (D8: upstream's `llama : prune (#30565)` promoted the other three declarations this block appended --
++// llama_model_dflash_selector_top_k(), llama_model_target_layer_ids() and its _n() -- into include/llama.h's
++// "NextN / speculative draft model queries" section, so only the missing one is re-added here.  No duplicate.)
++LLAMA_API int32_t llama_model_n_layer_swa(const struct llama_model * model);
++// layers whose input embeddings contexts created from this model extract from the start (as if
++// llama_set_embeddings_layer_inp(ctx, lid, true) had been called before the context's first graph reserve).
++// For a target whose draft will turn the extraction on (DFlash): the compute buffers are then sized for it once,
++// instead of being freed and allocated again, larger, at the first decode after the draft attaches.
++LLAMA_API void llama_model_set_embeddings_layer_inp_preset(struct llama_model * model, const int32_t * lids, uint32_t n);
+ // retrieves the whole token embedding matrix in F32 format (n_embd * n_vocab)
+ // returns total number of elements or 0 on error
+ // if out is nullptr, returns the number of tokens without writing to out
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 73099d3e0..d56903f00 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -4967,6 +4967,18 @@ void llm_graph_context::build_layer_inp_dev() const {
+     inp->idxs = ggml_new_tensor_1d(ctx0, GGML_TYPE_I64, n_tokens);
+     ggml_set_input(inp->idxs);
+ 
++    // Each copy goes right after the layer's output (the next layer's input), where F1's per-layer store put it, instead of
++    // after the whole graph: the layer input is free from there on.  Appended at the end (upstream #31506's order), every
++    // extracted layer input lives through every later layer: measured on dense 27B + DFlash2's 5 layers at -ub 2048, the
++    // target's compute buffer took 756.97 MiB and now takes 624.99 MiB (llama-cli, -np 1) / 580.99 MiB (server, -np 2
++    // --kv-unified), and steady-state VRAM on the card fell 185 MB.  Only the node order moves; every node computes the
++    // same.  The move needs the next layer's input to be a node of its own, taken after the copy's source; otherwise the
++    // copy stays where upstream appended it.  FRANK_LAYER_INP_EARLY=0: at the end, as upstream.
++    static const bool early = [] {
++        const char * e = getenv("FRANK_LAYER_INP_EARLY");
++        return e == nullptr || atoi(e) != 0;
++    }();
++
+     // row layout: [layer_0 | layer_1 | ...] in ascending layer id order
+     int64_t col = 0;
+     for (size_t il = 0; il < cparams.embeddings_layer_inp.size(); ++il) {
+@@ -4978,9 +4990,25 @@ void llm_graph_context::build_layer_inp_dev() const {
+         GGML_ASSERT(src != nullptr && "layer input tensor is null");
+         GGML_ASSERT(src->ne[0] == n_embd);
+ 
++        const int n0 = ggml_graph_n_nodes(gf);
+         ggml_tensor * dst = ggml_view_2d(ctx0, layer_inp_dev, n_embd, layer_inp_dev->ne[1], layer_inp_dev->nb[1], col*n_embd*ggml_element_size(layer_inp_dev));
+         ggml_build_forward_expand(gf, ggml_set_rows(ctx0, dst, ggml_reshape_2d(ctx0, src, n_embd, n_tokens), inp->idxs));
+         col++;
++
++        const int n1 = ggml_graph_n_nodes(gf);
++        ggml_tensor * next = il + 1 < res->t_layer_inp.size() ? res->t_layer_inp[il + 1] : nullptr;
++        if (early && next != nullptr && n1 > n0) {
++            ggml_tensor ** nodes = ggml_graph_nodes(gf);
++            int i_src = -1, i_next = -1;
++            for (int k = 0; k < n0; ++k) {
++                if (nodes[k] == src)  i_src  = k;
++                if (nodes[k] == next) i_next = k;
++            }
++            // src computed before (or a leaf), and the next layer's input is a node of its own: the new nodes move there
++            if (i_next >= 0 && i_src < i_next) {
++                std::rotate(nodes + i_next + 1, nodes + n0, nodes + n1);
++            }
++        }
+     }
+     GGML_ASSERT(col*n_embd == layer_inp_dev->ne[0]);
+ 
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index d38fd9028..239ef0bb4 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -4939,6 +4939,14 @@ static void llama_tensor_rows_to_f32(const ggml_tensor * tensor, int64_t row0, i
+     }
+ }
+ 
++void llama_model_set_embeddings_layer_inp_preset(struct llama_model * model, const int32_t * lids, uint32_t n) {
++    if (n == 0) {
++        model->embeddings_layer_inp_preset.clear();
++    } else {
++        model->embeddings_layer_inp_preset.assign(lids, lids + n);
++    }
++}
++
+ uint32_t llama_model_get_tok_embd(const struct llama_model * model, float * out) {
+     if (model->vocab.n_tokens() == 0 || model->tok_embd == nullptr) {
+         return 0;
+diff --git a/src/llama-model.h b/src/llama-model.h
+index 4d51c6ada..d78628fe9 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -1009,6 +1009,9 @@ struct llama_model {
+     // unified vector to store target-model extracted layer ids in eagle3, dflash, etc.
+     std::vector<int32_t> target_layer_ids;
+ 
++    // layers whose input embeddings new contexts extract from the start (llama_model_set_embeddings_layer_inp_preset)
++    std::vector<int32_t> embeddings_layer_inp_preset;
++
+     std::vector<llama_layer> layers;
+ 
+     //Dense linear projections for SentenceTransformers models like embeddinggemma
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 90c2e6ee8..e23e154ee 100644
+index 65fdfd1c7..4ef9f7c8b 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -811,6 +811,14 @@ struct server_slot {
+@@ -318,6 +318,11 @@ struct server_slot {
+     std::vector<int32_t> spec_i_batch;
+     common_prompt_checkpoint spec_ckpt;
+ 
++    // where the target's speculative checkpoints of this slot live (FRANK_SERVER_SPEC_CKPT_DEVICE): 0 not decided yet,
++    // 1 device memory, -1 host memory; decided at the slot's first one and kept (a checkpoint is restored with the flags it
++    // was saved with, and the context keeps the slot's device buffer)
++    int spec_ckpt_device = 0;
++
+     // n_tokens of the context checkpoint this task restored, while nothing has been decoded since (-1: none)
+     int64_t n_tokens_ckpt_restored = -1;
+     // FRANK_KQ_BLAS_TAIL: where the prompt's tail batch starts, after the batch before it was ended there (-1: none)
+@@ -825,6 +830,14 @@ struct server_slot {
                  "  graph reallocs = %10d    / %5d        (same size) / (changed size)\n",
                  llama_perf_context(ctx_tgt).n_reallocs_same, llama_perf_context(ctx_tgt).n_reallocs_diff);
  
@@ -852,11 +1109,124 @@ index 90c2e6ee8..e23e154ee 100644
          const int32_t n_draft_total       = stats.n_draft_tokens;
          const int32_t n_draft_accepted    = stats.n_draft_accepted;
          const int32_t n_draft_verif_steps = stats.n_draft_verif_steps;
+@@ -1472,6 +1485,94 @@ private:
+ 
+     std::vector<common_state_data> ckpt_spare;
+ 
++    // FRANK_SERVER_SPEC_CKPT_DEVICE: where the target's speculative checkpoint is kept -- the one saved before a verify
++    // whose draft is longer than n_rs_seq (a recurrent or hybrid target: any n-gram draft longer than the rollback window,
++    // i.e. --spec-ngram-mod-n-max against --spec-draft-n-max) and overwritten by the next.  The same state costs
++    // Qwen3.8-27B's 150 MiB: in host memory a save is ~4 ms on this box and ~16 ms on the submitter's, and with
++    // LLAMA_STATE_SEQ_FLAGS_ON_DEVICE (one staging buffer per slot, kept and reused by the context) a save and a restore
++    // are device copies of the same bytes (~0.15 ms for 150 MiB), so the saved time is the host copy, i.e. as much as the
++    // host CPU is slow.  Device memory when the target is on exactly one GPU, its state is offloaded and, at the slot's
++    // first checkpoint, that GPU has the state's size plus SPEC_CKPT_DEVICE_HEADROOM free (the staging buffer is allocated
++    // later, after an expert-cache arena or other caches took the GPU, and a failed allocation inside the io class aborts);
++    // otherwise host memory as before.  Logged once per slot.  FRANK_SERVER_SPEC_CKPT_DEVICE=0: host memory always.
++    // Context checkpoints are not touched.
++    //
++    // INVARIANT for the device arm: it is NOT a byte image.  The checkpoint's metadata (the io header, the cell ranges) is
++    // written into `data_tgt`, but the payload goes into the context's per-seq staging buffer (llama_context::mem_storage),
++    // keyed by seq id, which the next save overwrites and the restore copies back into the live cells.  So a save must be
++    // restored before the next save for the same sequence -- the speculative path does exactly that (a draft round saves
++    // once and only ever restores that save, including the replay rounds, which save nothing) -- and a checkpoint must not
++    // outlive a stage re-allocation.  A host-flagged save (a context checkpoint, the prompt cache) does not touch the
++    // stage, so those may interleave freely.  Saving one of these into anything persistent (a file, the prompt cache) would
++    // restore whatever the stage holds at load time, not the saved state.
++    const bool spec_ckpt_device = [] {
++        const char * e = getenv("FRANK_SERVER_SPEC_CKPT_DEVICE");
++        return e == nullptr || atoi(e) != 0;
++    }();
++    static constexpr size_t SPEC_CKPT_DEVICE_HEADROOM = 512ull << 20;
++
++    // the one GPU the target runs on, nullptr when there are several (a split model) or none
++    ggml_backend_dev_t spec_ckpt_gpu() const {
++        std::vector<ggml_backend_dev_t> gpus;
++        auto add = [&](ggml_backend_dev_t d, enum ggml_backend_dev_type type) {
++            if (d != nullptr && ggml_backend_dev_type(d) == type) {
++                gpus.push_back(d);
++            }
++        };
++        for (enum ggml_backend_dev_type type : { GGML_BACKEND_DEVICE_TYPE_GPU, GGML_BACKEND_DEVICE_TYPE_IGPU }) {
++            if (!params_base.devices.empty()) {
++                for (ggml_backend_dev_t d : params_base.devices) {
++                    add(d, type);
++                }
++            } else {
++                for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
++                    add(ggml_backend_dev_get(i), type);
++                }
++            }
++            if (!gpus.empty()) {
++                break;
++            }
++        }
++        if (params_base.split_mode == LLAMA_SPLIT_MODE_NONE && params_base.main_gpu >= 0 && params_base.main_gpu < (int) gpus.size()) {
++            return gpus[params_base.main_gpu];
++        }
++        return gpus.size() == 1 ? gpus[0] : nullptr;
++    }
++
++    // the flags to save the slot's next target checkpoint with (decides the slot's memory at its first one)
++    llama_state_seq_flags spec_ckpt_save_flags_tgt(server_slot & slot) {
++        if (slot.spec_ckpt_device == 0) {
++            bool dev = false;
++            if (spec_ckpt_device) {
++                // the state must actually be in device memory: with --no-kv-offload (or -ngl 0) the recurrent/attention
++                // state lives in a host buffer, so the device io class would allocate its staging buffer on the CPU buft
++                // and copy host-to-host, and the free-VRAM test below would be about a GPU this context does not use
++                const bool state_on_device = !params_base.no_kv_offload && params_base.n_gpu_layers != 0;
++                ggml_backend_dev_t gpu = state_on_device ? spec_ckpt_gpu() : nullptr;
++                if (gpu == nullptr) {
++                    SLT_INF(slot, "%s\n", state_on_device
++                            ? "speculative checkpoints of the target in host memory: the target is not on exactly one GPU"
++                            : "speculative checkpoints of the target in host memory: the context's state is not offloaded (--no-kv-offload / -ngl 0)");
++                } else {
++                    const size_t need = llama_state_seq_get_size_ext(slot.ctx_tgt, slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
++                    size_t free = 0;
++                    size_t total = 0;
++                    ggml_backend_dev_memory(gpu, &free, &total);
++                    dev = free >= need + SPEC_CKPT_DEVICE_HEADROOM;
++                    SLT_INF(slot, "speculative checkpoints of the target in %s memory (%.1f MiB; %.1f MiB free on %s)\n",
++                            dev ? "device" : "host", need / 1048576.0, free / 1048576.0, ggml_backend_dev_name(gpu));
++                }
++            }
++            slot.spec_ckpt_device = dev ? 1 : -1;
++        }
++        return spec_ckpt_load_flags_tgt(slot);
++    }
++
++    // the flags the slot's target checkpoints were saved with
++    static llama_state_seq_flags spec_ckpt_load_flags_tgt(const server_slot & slot) {
++        return LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY | (slot.spec_ckpt_device > 0 ? LLAMA_STATE_SEQ_FLAGS_ON_DEVICE : 0);
++    }
++
+     // Give a dropped checkpoint's state buffers back to the reuse pool.  A checkpoint is shared with the prompt
+     // cache (shared_ptr, upstream #30137), and emptying a shared object would corrupt the cached copy: a restore
+     // from it would then find a state-less checkpoint, believe it holds the position, and leave the KV cache with
+@@ -4881,7 +4982,7 @@ private:
+                 if (use_ckpt_tgt) {
+                     //const int64_t t_start = ggml_time_us();
+ 
+-                    ckpt.update_tgt(ctx_tgt, slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
++                    ckpt.update_tgt(ctx_tgt, slot.id, spec_ckpt_save_flags_tgt(slot));
+ 
+                     //const int64_t t_total = ggml_time_us() - t_start;
+                     //printf("checkpoint total: %f ms\n", t_total / 1000.0);
+@@ -6084,7 +6185,7 @@ private:
+ 
+                         SLT_DBG(slot, "restoring speculative checkpoint (pos_min = %d, pos_max = %d, size = %zu)\n", ckpt.pos_min, ckpt.pos_max, ckpt.size());
+ 
+-                        GGML_ASSERT(ckpt.load_tgt(slot.ctx_tgt, slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY));
++                        GGML_ASSERT(ckpt.load_tgt(slot.ctx_tgt, slot.id, spec_ckpt_load_flags_tgt(slot)));
+ 
+                         if (slot.ctx_dft) {
+                             GGML_ASSERT(ckpt.load_dft(slot.ctx_dft, slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY));
 diff --git a/tools/server/server-schema.cpp b/tools/server/server-schema.cpp
-index ccae2458b..66d961454 100644
+index e111e983d..1d8038e58 100644
 --- a/tools/server/server-schema.cpp
 +++ b/tools/server/server-schema.cpp
-@@ -228,6 +228,17 @@ std::vector<std::unique_ptr<field>> make_llama_cmpl_schema(const common_params &
+@@ -229,6 +229,17 @@ std::vector<std::unique_ptr<field>> make_llama_cmpl_schema(const common_params &
          ->set_desc("Minimum hits at ngram lookup for mgram to be proposed"));
  #endif
  
