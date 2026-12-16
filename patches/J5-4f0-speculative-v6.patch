@@ -251,7 +251,7 @@ index f19bd27c4..49e56aea2 100644
  std::vector<llama_token> common_sampler_sample_and_accept_n_rejection(struct common_sampler * gsmpl, struct llama_context * ctx, const std::vector<int> & idxs, const llama_tokens & draft, const std::vector<std::vector<llama_token_data>> & draft_q, bool grammar_first = false);
  
 diff --git a/common/speculative.cpp b/common/speculative.cpp
-index ab9b1f9d2..081237440 100644
+index d528df916..a3c76a067 100644
 --- a/common/speculative.cpp
 +++ b/common/speculative.cpp
 @@ -16,6 +16,7 @@
@@ -397,7 +397,7 @@ index ab9b1f9d2..081237440 100644
          // The draft's cache must stay contiguous with the rows this call ingests: the batch check requires the first
          // injected position to be the cache's seq_pos_max + 1.  It does NOT stay contiguous on its own, because a
          // prompt is routinely only partially reused (see spec_draft_align_cache()).  Only the token path: an embedding
-@@ -1803,6 +1893,43 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+@@ -1815,6 +1905,43 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
      std::vector<std::mt19937> dflash2_rng;
      std::vector<int64_t>      dflash2_seed;
  
@@ -441,7 +441,7 @@ index ab9b1f9d2..081237440 100644
      common_speculative_impl_draft_dflash2(const common_params_speculative & params, uint32_t n_seq)
          : common_speculative_impl_draft_dflash(params, n_seq, COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2)
      {
-@@ -1817,12 +1944,59 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+@@ -1829,12 +1956,59 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
              /* .dev_features     = */ true,
              /* .nextn_masked     = */ false,
          });
@@ -501,7 +501,7 @@ index ab9b1f9d2..081237440 100644
          }
  
          common_speculative_impl_draft_dflash::begin(seq_id, prompt);
-@@ -1838,6 +2012,38 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+@@ -1850,6 +2024,38 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
          std::vector<int32_t> i_block_beg(n_seq, -1);
          std::vector<int32_t> n_block    (n_seq,  0);
  
@@ -540,7 +540,7 @@ index ab9b1f9d2..081237440 100644
          for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
              auto & dp = dparams[seq_id];
              if (!dp.drafting) {
-@@ -1847,8 +2053,10 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+@@ -1859,8 +2065,10 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
              common_sampler_reset(smpls[seq_id].get());
  
              const int32_t n = (int32_t) dp.pos0;
@@ -552,7 +552,7 @@ index ab9b1f9d2..081237440 100644
              const int32_t n_block_tokens = n_draft + 1;
              i_block_beg[seq_id] = batch.size();
              n_block    [seq_id] = n_block_tokens;
-@@ -1947,6 +2155,18 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+@@ -1959,6 +2167,18 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
                  result.push_back((llama_token) row[predecessor]);
              }
  
@@ -571,7 +571,7 @@ index ab9b1f9d2..081237440 100644
              if (result.size() < (size_t) params.n_min) {
                  result.clear();
                  if (sample) {
-@@ -1955,6 +2175,97 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+@@ -1967,6 +2187,97 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
              }
          }
      }
@@ -669,7 +669,7 @@ index ab9b1f9d2..081237440 100644
  };
  
  // LiliCorr: walks the lattice of the scorer over the top-k candidates of the block, which reads the
-@@ -2091,15 +2402,26 @@ public:
+@@ -2103,15 +2414,26 @@ public:
  };
  
  // LLAMA_MTP_DEV_ROWS=1: keep the target's MTP hidden rows in a device buffer and let the drafter read them in place,
@@ -698,7 +698,7 @@ index ab9b1f9d2..081237440 100644
      }();
      return enabled;
  }
-@@ -2303,7 +2625,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+@@ -2315,7 +2637,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                  llama_set_embeddings_nextn_dev(ctx_tgt, false);
              }
          }
@@ -707,7 +707,7 @@ index ab9b1f9d2..081237440 100644
          dft_skip.assign(n_seq, false);
      }
  
-@@ -3074,12 +3396,33 @@ struct common_speculative_impl_ngram_map_k : public common_speculative_impl {
+@@ -3086,12 +3408,33 @@ struct common_speculative_impl_ngram_map_k : public common_speculative_impl {
      }
  };
  
@@ -741,7 +741,7 @@ index ab9b1f9d2..081237440 100644
      // enable trace logging if LLAMA_TRACE is set
      const bool verbose;
  
-@@ -3101,10 +3444,16 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
+@@ -3113,10 +3456,16 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
              uint32_t n_seq)
          : common_speculative_impl(COMMON_SPECULATIVE_TYPE_NGRAM_MOD, n_seq, params.ngram_mod.n_max)
          , params(params.ngram_mod)
@@ -759,7 +759,7 @@ index ab9b1f9d2..081237440 100644
          SPC_TRC("%s", "adding speculative implementation 'ngram-mod'\n");
          SPC_TRC("- n_match=%d, n_max=%d, n_min=%d\n",
                  this->params.n_match, this->params.n_max, this->params.n_min);
-@@ -3117,14 +3466,27 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
+@@ -3129,14 +3478,27 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
          }
  
          sinfos.resize(n_seq);
@@ -787,7 +787,7 @@ index ab9b1f9d2..081237440 100644
          const size_t n = mod.get_n();
          if (prompt.size() < n) {
              return;
-@@ -3152,6 +3514,7 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
+@@ -3164,6 +3526,7 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
              common_speculative_draft_params & dparams) {
          auto & sinfo = sinfos[seq_id];
          auto & result = *dparams.result;
@@ -795,7 +795,7 @@ index ab9b1f9d2..081237440 100644
  
          const auto & prompt = *dparams.prompt;
  
-@@ -3165,7 +3528,7 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
+@@ -3177,7 +3540,7 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
          const size_t n = mod.get_n();
  
          // add new ngrams in chunks
@@ -804,7 +804,7 @@ index ab9b1f9d2..081237440 100644
              for (size_t i = sinfo.i_last; i < cur_len - n; ++i) {
                  mod.add(prompt.data() + i);
              }
-@@ -3238,9 +3601,11 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
+@@ -3250,9 +3613,11 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
                          SPC_TRC("low acceptance streak (%d) - resetting ngram_mod\n", sinfo.n_low);
                      }
  
@@ -818,7 +818,7 @@ index ab9b1f9d2..081237440 100644
                  }
              } else {
                  sinfo.n_low = 0;
-@@ -3407,6 +3772,9 @@ struct common_speculative {
+@@ -3419,6 +3784,9 @@ struct common_speculative {
      std::vector<common_speculative_impl *> impl_last;
  
      std::vector<double> synth_probs;
@@ -828,7 +828,7 @@ index ab9b1f9d2..081237440 100644
  };
  
  static common_ngram_map get_common_ngram_map(
-@@ -4120,6 +4488,7 @@ common_speculative * common_speculative_init(common_params_speculative & params,
+@@ -4132,6 +4500,7 @@ common_speculative * common_speculative_init(common_params_speculative & params,
          /* .impls       = */ std::move(impls),
          /* .impl_last   = */ std::vector<common_speculative_impl *>(n_seq, nullptr),
          /* .synth_probs = */ {},
@@ -836,7 +836,7 @@ index ab9b1f9d2..081237440 100644
      });
  
      const int32_t n_max_configured = common_speculative_n_max(&params);
-@@ -4209,6 +4578,13 @@ void common_speculative_draft(common_speculative * spec) {
+@@ -4221,6 +4590,13 @@ void common_speculative_draft(common_speculative * spec) {
  
      auto & dparams = spec->dparams;
  
@@ -850,7 +850,7 @@ index ab9b1f9d2..081237440 100644
      {
          int n_drafting = 0;
  
-@@ -4226,6 +4602,17 @@ void common_speculative_draft(common_speculative * spec) {
+@@ -4238,6 +4614,17 @@ void common_speculative_draft(common_speculative * spec) {
      }
  
      for (auto & impl : spec->impls) {
@@ -868,7 +868,7 @@ index ab9b1f9d2..081237440 100644
          {
              common_time_meas tm(impl->t_draft_us, !impl->gen_perf);
              impl->draft(dparams);
-@@ -4290,6 +4677,37 @@ void common_speculative_draft(common_speculative * spec) {
+@@ -4302,6 +4689,37 @@ void common_speculative_draft(common_speculative * spec) {
              dp.drafting = false;
          }
      }
@@ -922,10 +922,10 @@ index 4357c2d5e..e9a261195 100644
  
  common_speculative_draft_params & common_speculative_get_draft_params(common_speculative * spec, llama_seq_id seq_id);
 diff --git a/include/llama.h b/include/llama.h
-index 9f9259e09..6ee6d4456 100644
+index b590dc0ce..62386b2eb 100644
 --- a/include/llama.h
 +++ b/include/llama.h
-@@ -619,6 +619,8 @@ extern "C" {
+@@ -620,6 +620,8 @@ extern "C" {
      //       ref: https://github.com/ggml-org/llama.cpp/pull/17046#discussion_r2503085732
      LLAMA_API uint32_t llama_n_ctx      (const struct llama_context * ctx);
      LLAMA_API uint32_t llama_n_ctx_seq  (const struct llama_context * ctx);
@@ -935,10 +935,10 @@ index 9f9259e09..6ee6d4456 100644
      // WIP r42 (TODO #42): release the context's grow-only compute buffers so the next graph re-reserves
      // them from that graph.  Used to make the MTP draft context reserve lazily (after the target's
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index 230af9864..35b97d0f2 100644
+index 110864a67..f40e2857a 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -649,6 +649,11 @@ llama_context::llama_context(
+@@ -499,6 +499,11 @@ llama_context::llama_context(
      cparams.embeddings_nextn_dev     = false;
      cparams.ctx_state_src            = nullptr;
      embd_layer_inp.resize(hparams.n_layer() + 1);
@@ -950,7 +950,7 @@ index 230af9864..35b97d0f2 100644
  
      cparams.ctx_type          = params.ctx_type;
      cparams.rope_scaling_type = params.rope_scaling_type;
-@@ -2327,6 +2332,12 @@ void llama_context::set_embeddings_layer_inp(uint32_t lid, bool enable) {
+@@ -2099,6 +2104,12 @@ void llama_context::set_embeddings_layer_inp(uint32_t lid, bool enable) {
  
      GGML_ASSERT(lid <= model.hparams.n_layer());
  
@@ -963,7 +963,7 @@ index 230af9864..35b97d0f2 100644
      cparams.embeddings_layer_inp[lid] = enable;
  
      // note: without this reserve, the draft acceptance drops to zero. not sure why - this is unexpected
-@@ -6828,6 +6839,10 @@ uint32_t llama_n_ctx_seq(const llama_context * ctx) {
+@@ -6605,6 +6616,10 @@ uint32_t llama_n_ctx_seq(const llama_context * ctx) {
      return ctx->n_ctx_seq();
  }
  
@@ -997,10 +997,10 @@ index 6b7c5077a..d87f9b895 100644
  // returns total number of elements or 0 on error
  // if out is nullptr, returns the number of tokens without writing to out
 diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
-index 73099d3e0..d56903f00 100644
+index 841213973..86ca16e7e 100644
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
-@@ -4967,6 +4967,18 @@ void llm_graph_context::build_layer_inp_dev() const {
+@@ -4965,6 +4965,18 @@ void llm_graph_context::build_layer_inp_dev() const {
      inp->idxs = ggml_new_tensor_1d(ctx0, GGML_TYPE_I64, n_tokens);
      ggml_set_input(inp->idxs);
  
@@ -1019,7 +1019,7 @@ index 73099d3e0..d56903f00 100644
      // row layout: [layer_0 | layer_1 | ...] in ascending layer id order
      int64_t col = 0;
      for (size_t il = 0; il < cparams.embeddings_layer_inp.size(); ++il) {
-@@ -4978,9 +4990,25 @@ void llm_graph_context::build_layer_inp_dev() const {
+@@ -4976,9 +4988,25 @@ void llm_graph_context::build_layer_inp_dev() const {
          GGML_ASSERT(src != nullptr && "layer input tensor is null");
          GGML_ASSERT(src->ne[0] == n_embd);
  
@@ -1046,10 +1046,10 @@ index 73099d3e0..d56903f00 100644
      GGML_ASSERT(col*n_embd == layer_inp_dev->ne[0]);
  
 diff --git a/src/llama-model.cpp b/src/llama-model.cpp
-index d38fd9028..239ef0bb4 100644
+index d314ab6a8..6378cdf7e 100644
 --- a/src/llama-model.cpp
 +++ b/src/llama-model.cpp
-@@ -4939,6 +4939,14 @@ static void llama_tensor_rows_to_f32(const ggml_tensor * tensor, int64_t row0, i
+@@ -4944,6 +4944,14 @@ static void llama_tensor_rows_to_f32(const ggml_tensor * tensor, int64_t row0, i
      }
  }
  

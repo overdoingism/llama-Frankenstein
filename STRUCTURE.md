@@ -5,18 +5,17 @@ from, and the lossy parts with their KLD.  The short table is in the [README](RE
 [HISTORY.md](HISTORY.md).
 Written with Claude (AI).
 
-The patches apply to official llama.cpp `4a32c88fe`, in this order ([BUILD.md](BUILD.md)):
+The patches apply to official llama.cpp `4f0f9685e`, in this order ([BUILD.md](BUILD.md)):
 
-- RB (`rb/RB-4a3-dense-v1.patch`): the rdna-boosts code the groups build on ([below](#rb-the-rdna-boosts-code)).
-- The seven J groups, in the order of inference, one patch each (`J<n>-4a3-<part>-v<version>.patch`): J1 attention v8,
-  J2 prefill v19, J3 decode v10, J4 sampling v3, J5 speculative v6, J6 step v15, J7 state v5.
-- FW1 (`FW1-4a3-wmma-v6.patch`): K1's and M4's GEMMs on kernels from
+- RB (`rb/RB-4f0-dense-v6.patch`): the rdna-boosts code the groups build on ([below](#rb-the-rdna-boosts-code)).
+- The seven J groups, in the order of inference, one patch each (`J<n>-4f0-<part>-v<version>.patch`): J1 attention v8.1,
+  J2 prefill v20, J3 decode v11, J4 sampling v3, J5 speculative v6, J6 step v15.2, J7 state v6.
+- FW1 (`FW1-4f0-wmma-v7.patch`): K1's and M4's GEMMs on kernels from
   [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma).
-- C0001-C0004 (`C000<n>-4a3-<part>-v1.patch`): defaults and one server check.
-- G1-G3 (`G<n>-4a3-<part>-v<version>.patch`): parts outside the inference steps: G1 model-scan v1, G2 tool-text v1, G3
+- C0001-C0004 (`C000<n>-4f0-<part>-v1.patch`): defaults and one server check.
+- G1-G3 (`G<n>-4f0-<part>-v<version>.patch`): parts outside the inference steps: G1 model-scan v1, G2 tool-text v1, G3
   windows-wddm v1.
-- T0139J2 (`T0139J2-4a3-multi-gpu.patch`): K1 and M4 on several GPUs ([below](#t0139j2-k1-and-m4-on-several-gpus)); a fix
-  for J2, kept as its own file after G3 until it is merged into J2.
+
 
 A group alone is not guaranteed to build; every part has a switch.  A version with a decimal (`v4.1`) is a group adapted to
 a new base or a small follow-up to the version before; its next change drops the decimal.  The groups' switches that kept
@@ -145,7 +144,11 @@ store, J2's Gated DeltaNet prefill, J3's small kernels), RB's code stays as that
 What it leaves out, so that official llama.cpp's code stays there: what rdna-boosts wrote only for MoE models (the routed
 experts' kernels, experts in host memory and their cache), for Qwen4's experimental layers, for RDNA2 / RDNA3, the
 experimental tensor split and its unfinished all-reduce fusion, the staging of host weights, the MMB kernels, and the two
-chunked Gated DeltaNet kernels ported from libr4d ([NOTICE](patches/rb/NOTICE)).  Changed since r453: the Q8_1 correction
+chunked Gated DeltaNet kernels ported from libr4d ([NOTICE](patches/rb/NOTICE)).  Since version `2026121621` also: the branches for other GPUs
+(RDNA2 / RDNA3 / gfx11 / CDNA / GCN, NVIDIA / MUSA) and for other model families (DeepSeek-V4's hyper-connections, gemma4's
+norm fusions), the routed experts' matvec changes, the loader of per-architecture variant libraries, the activation
+quantizer's chunking, the switches that only printed or traced, and the fusion that had a gated activation (GLU) write the
+next verify-batch matvec's Q8_1 input (measured even); RB's dense matvec dispatch runs on RDNA4 only.  Changed since r453: the Q8_1 correction
 sums of its fused kernels follow official llama.cpp's
 [#31247](https://github.com/ggml-org/llama.cpp/pull/31247) (the sum of the rounded values times the scale, as
 `quantize_q8_1` writes it), and its comments name the groups' switches by their `FRANK_` names.
@@ -247,6 +250,12 @@ The large-batch path apart from attention, one patch from v18 (the parts a and b
   precision chosen by a component's role: fp8 only in the feed-forward layers, the self-attention layers' parameters not
   quantized).
 
+**K1 and M4 on several GPUs (from v20; was T0139J2).**  K1's two hipBLASLt paths (fp8 and f16) and M4 kept one hipBLASLt handle, made on the GPU that used it first, so with two
+gfx1201 GPUs the second one's GEMM failed (`invalid device ordinal`) and the server stopped.  Now each GPU has its own
+handle, made on that GPU, and the fp8 GEMM's shape cache and its readiness checks are keyed by the GPU as well.  On one
+GPU nothing changes: the same tokens, log-probabilities and top-3 as before (checked on the 27B, an ERP prompt, 46 tokens).
+Type: fix.
+
 ## J3 decode / verify
 
 Batches of 1-16 tokens apart from attention.
@@ -257,7 +266,7 @@ Batches of 1-16 tokens apart from attention.
 | Gated DeltaNet verification | each slot keeps two recurrent-state planes (after its last batch, and the one that batch started from) and per-token replay factors instead of one full state per draft token; a partly rejected draft is replayed.  About 1 GiB less VRAM with 2 slots on Qwen3.8-27B.  After a verify batch the state after it is not written: the next batch always starts from the state the batch started from and replays the accepted tokens, also when all were accepted (0.1-0.5% less time per step).  The verify kernel reads and writes the state with non-temporal hints.  A speculative checkpoint (llama-server's save of the state before a draft longer than the snapshots) replays a pending rollback once, in one graph per device, and asking for the state's size replays nothing (from v7: the save 17.8 → 2.5 ms).  Off with `LLAMA_RS_REPLAY=1` (llama.cpp's replay, rdna-boosts' since r400) | `FRANK_RS_ANCHOR` (on), `FRANK_RS_REPLAY_ALL` (on), `FRANK_GDN_NT` (on) | memory, speed |
 | fused decode | the draft model's convolution, the Gated DeltaNet convolution state, the norm before quantization in registers; the Gated DeltaNet output norm inside its gate's Q8_1 kernel for a SiLU gate too (Qwen3.x); the convolution and its state store as one kernel per decode / verify step; one empty block against the gfx1201 grid stall for mmvk, the row lookups, the FA stream-k fixup and the q / k norm pair | switches in [SWITCHES.md](SWITCHES.md); `FRANK_FUSE_GDN_NORM_GATE_SILU`, `FRANK_GDN_CONV_STORE`, `FRANK_GRID_STALL_PAD` (on) | speed |
 | int2 draft head | the DFlash2 draft model's output layer is scored from a resident int2 copy of its weight (asymmetric, 64 values per group); the best 512 of each column are recomputed through mmvk, bit for bit as the plain path computes them, and the rest are set to -inf.  When the true top 16 is not among the 512, only that draft changes, never the verified output.  About 2% less time per step and 0.4 GiB more VRAM (outside `--fit`; if it cannot be allocated the plain path stays).  On with one RDNA4 GPU | `FRANK_HEAD_INT2` (on) | speed |
-| own small kernels | the Q8_1 activation cache, an RMS norm writing the next matmul's Q8_1 rows (with its residual ADD), gated products and gated norms writing Q8_1, the Gated DeltaNet gate / beta pair, the prefill's narrow-row norm.  Our own code in place of RB's, with the same bits | `FRANK_OWN_FUSE` (on) | speed |
+| own small kernels | the Q8_1 activation cache, an RMS norm writing the next matmul's Q8_1 rows (with its residual ADD), gated products (UNARY × MUL; from v11 no longer a GLU) and gated norms writing Q8_1, the Gated DeltaNet gate / beta pair, the prefill's narrow-row norm.  Our own code in place of RB's, with the same bits | `FRANK_OWN_FUSE` (on) | speed |
 | k-split verify tail | the k-split matvec of a verify batch sums its partial results by halving, all rows at once | — | speed |
 | moved recurrent cells | a recurrent cell moved within or out of a batch keeps its rollback snapshot and bound | `FRANK_RS_MOVED_OUT_ROLLBACK` (on) | fix |
 | Q8_1 correction sums | the fused kernels that write Q8_1 rows store the scale times the sum of the rounded values, as `quantize_q8_1` does (official llama.cpp #31247; RB's kernels too) | — | fix |
@@ -448,14 +457,6 @@ Windows only (not checked on Windows from version `2026121517` on).  The free VR
 `wddm-mem.cu`; `GGML_CUDA_WDDM_FREE`, on): HIP's own figure counts only this process, and past the real limit WDDM moves
 memory to shared GPU memory instead of failing.  The available RAM is read as Linux's `MemAvailable` is.  A mapped model
 file's pages are dropped from the working set once they are copied to the device.  Type: memory.
-
-## T0139J2 K1 and M4 on several GPUs
-
-K1's two hipBLASLt paths (fp8 and f16) and M4 kept one hipBLASLt handle, made on the GPU that used it first, so with two
-gfx1201 GPUs the second one's GEMM failed (`invalid device ordinal`) and the server stopped.  Now each GPU has its own
-handle, made on that GPU, and the fp8 GEMM's shape cache and its readiness checks are keyed by the GPU as well.  On one
-GPU nothing changes: the same tokens, log-probabilities and top-3 as before (checked on the 27B, an ERP prompt, 46 tokens).
-Type: fix.
 
 ## Thanks
 

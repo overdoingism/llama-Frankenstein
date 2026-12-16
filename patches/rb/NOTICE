@@ -1,8 +1,8 @@
 RB: code from rdna-boosts in this patch set
 
-RB-4a3-dense-v1.patch carries code copied or modified from rdna-boosts (https://github.com/stew675/llama-cpp-rdna-boosts):
+RB-4f0-dense-v6.patch carries code copied or modified from rdna-boosts (https://github.com/stew675/llama-cpp-rdna-boosts):
 rdna-boosts r453 (tag v18-8e821c729-r453) for dense models, with the issue #418 amendment of rdna-boosts r457 (tag
-v18-8e821c729-r457), carried onto official llama.cpp 4a32c88fe.
+v18-8e821c729-r457), carried onto official llama.cpp 4f0f9685e.
 
 That code is under the MIT License, Copyright (c) 2026 stew675 and the rdna-boosts contributors.  LICENSE in this
 directory is rdna-boosts' license text, unchanged.  Each hand-written file the RB patch adds or changes says so in

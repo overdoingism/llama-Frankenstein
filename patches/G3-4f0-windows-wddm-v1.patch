@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 4147bc913..9eb83e887 100644
+index 6e60d594c..f55320550 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -2972,6 +2972,11 @@ static int64_t ggml_cuda_kv_available_ram_bytes() {
+@@ -2992,6 +2992,11 @@ static int64_t ggml_cuda_kv_available_ram_bytes() {
      fclose(f);
      return kb > 0 ? kb * 1024 : -1;
  }
@@ -33,10 +33,10 @@ index af26e9bab..bd591d4a9 100644
  #define cudaSetDevice hipSetDevice
  #define cuDeviceGet hipDeviceGet
 diff --git a/ggml/src/ggml-cuda/wddm-mem.cu b/ggml/src/ggml-cuda/wddm-mem.cu
-index 16427c1b0..549972e57 100644
+index 3ef3bb3e1..a666beac7 100644
 --- a/ggml/src/ggml-cuda/wddm-mem.cu
 +++ b/ggml/src/ggml-cuda/wddm-mem.cu
-@@ -125,6 +125,46 @@ bool wddm_free(int ordinal, size_t & free_out) {
+@@ -132,6 +132,46 @@ bool wddm_free(int ordinal, size_t & free_out) {
  
  } // namespace
  

@@ -1,5 +1,5 @@
 diff --git a/common/renamed-env.cpp b/common/renamed-env.cpp
-index 3b6ae2d2f..c443fb331 100644
+index a22763c61..28110a8ee 100644
 --- a/common/renamed-env.cpp
 +++ b/common/renamed-env.cpp
 @@ -113,6 +113,8 @@ void common_warn_renamed_env() {

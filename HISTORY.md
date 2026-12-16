@@ -3,6 +3,37 @@
 Every update of this repository, newest first.  The short table is in the [README](README.md#history).  Written with
 Claude (AI).
 
+## 2026-12-16: Official llama.cpp 4f0f9685e, RB smaller
+
+Version `2026121621`.  Sixteen patch files; T0139J2 is merged into J2 and its file is gone.
+
+- **The base** follows official llama.cpp from `4a32c88fe` to `4f0f9685e` (2026-12-15, 89 commits).  RB follows official
+  llama.cpp's moves of its CUDA headers and matmul code (#34725, #34513); where official llama.cpp and RB did the same
+  thing, RB keeps its own for now and the two are to be measured against each other: the tile kernel reading `q4_0` /
+  `q8_0` K / V (#31234), the RMS norm times weight writing Q8_1 rows (#34122), the BF16 RoPE fusions (#33356).
+- **RB v6** gives back to official llama.cpp what these builds do not use, so that less of it is ours to carry:
+  - code written only for other GPUs (RDNA2 / RDNA3 / gfx11 / CDNA / GCN branches, NVIDIA / MUSA), for MoE models (the
+    routed experts' matvec and its launcher, the shared-expert parameters of the dense kernels), and for other model
+    families (DeepSeek-V4's hyper-connections, gemma4's norm fusions, Qwen4's experimental layers);
+  - the switches that only printed, timed or traced, or that no code read any more (they leave
+    [SWITCHES-RB.md](SWITCHES-RB.md));
+  - the loader of per-architecture variant libraries and its architecture probe (our builds make one library for
+    gfx1201), the chunk count of the activation quantizer (always 1) and an unused SwiGLU kernel;
+  - the dense matvec dispatch of RB runs on RDNA4 only, other GPUs take official llama.cpp's;
+  - the fusion that had a gated activation (GLU) write the next verify-batch matvec's Q8_1 input
+    (`GGML_CUDA_FUSE_GLU_Q8_1`), with J3's own kernel for it: measured even on Qwen3.8-27B UD-Q4_K_XL, Uncensored
+    Q5_K_M and MXFP4, with and without a draft model.
+  The same tokens as version `2026121521` on Qwen3.8-27B.
+- **The groups**: J1 v8.1, J2 v20 (T0139J2 merged in: one hipBLASLt handle per GPU, the fp8 GEMM's shape cache keyed by
+  the GPU), J3 v11 (the GLU entry of its small kernels removed with RB's fusion), J4 v3, J5 v6, J6 v15.2 (official
+  llama.cpp's current `fusion.cu` with J6's changes on it), J7 v6 (debug switches removed); FW1 v7 (T0139J2's handle and
+  shape-key change in the lines FW1 adds); C0001-C0004, G1, G2, G3 v1 unchanged.
+- Checked on two R9700s with Qwen3.8-27B UD-Q4_K_XL against version `2026121521`: the smoke requests, all switches off
+  against official llama.cpp with RB alone, decode purity with and without the draft, several sequences, two overlapping
+  requests, 48K-token Chinese / English greedy generation (the same tokens and log-probabilities), 4-slot reliability, and
+  Qwen3.6-35B-A3B as a MoE smoke test; decode per step within 0.5 % of `2026121521`.  [Performance](README.md#performance)
+  was not measured again.
+
 ## 2026-12-15: T0139J2: K1 and M4 on several GPUs
 
 Version `2026121521`.  One new patch file, `patches/T0139J2-4a3-multi-gpu.patch`, applied after G3; the other sixteen are

@@ -16,8 +16,8 @@ permissions:
   attestations: write
 
 env:
-  LLAMA_COMMIT: 4a32c88fe947583bd873da67a441138944e690a8   # official llama.cpp, the base of the patches (BUILD.md)
-  PKG_TAG: llama.cpp-4a32c88fe
+  LLAMA_COMMIT: 4f0f9685efef71ecace00fe02c0827ba6c71fe2a   # official llama.cpp, the base of the patches (BUILD.md)
+  PKG_TAG: llama.cpp-4f0f9685e
   FW_COMMIT: 409c9fe40b240a621de3d422920b9f4710851067   # frankenstein-wmma: FW1's code objects
   FW_SHA256_V2: af5de0cb175c106736e34eee2814d4647dfac098de0ec2a0bbbd0ba63e5b157d
   FW_SHA256_V2_GLU: e87ee543816ce2d1b12a968ff7976f8589feb3fa9decac9d8329778e02b29a91
@@ -47,12 +47,11 @@ jobs:
           git clone --filter=blob:none https://github.com/ggml-org/llama.cpp llama.cpp
           git -C llama.cpp checkout --quiet --detach "$LLAMA_COMMIT"
           cd llama.cpp
-          # RB first (the rdna-boosts code the groups build on), then J1-J7, FW1, C0001-C0004, G1-G3, T0139J2
-          for f in rb/RB-4a3-dense-v1 J1-4a3-attention-v8 J2-4a3-prefill-v19 J3-4a3-decode-v10 J4-4a3-sampling-v3 \
-                   J5-4a3-speculative-v6 J6-4a3-step-v15 J7-4a3-state-v5 FW1-4a3-wmma-v6 \
-                   C0001-4a3-hsa-userptr-v1 C0002-4a3-compute-margin-v1 C0003-4a3-prefill-duty-v1 \
-                   C0004-4a3-empty-continue-v1 G1-4a3-model-scan-v1 G2-4a3-tool-text-v1 G3-4a3-windows-wddm-v1 \
-                   T0139J2-4a3-multi-gpu; do
+          # RB first (the rdna-boosts code the groups build on), then J1-J7, FW1, C0001-C0004, G1-G3
+          for f in rb/RB-4f0-dense-v6 J1-4f0-attention-v8.1 J2-4f0-prefill-v20 J3-4f0-decode-v11 J4-4f0-sampling-v3 \
+                   J5-4f0-speculative-v6 J6-4f0-step-v15.2 J7-4f0-state-v6 FW1-4f0-wmma-v7 \
+                   C0001-4f0-hsa-userptr-v1 C0002-4f0-compute-margin-v1 C0003-4f0-prefill-duty-v1 \
+                   C0004-4f0-empty-continue-v1 G1-4f0-model-scan-v1 G2-4f0-tool-text-v1 G3-4f0-windows-wddm-v1; do
             echo "applying $f.patch"
             git apply --check "../overdoing/patches/$f.patch"
             git apply "../overdoing/patches/$f.patch"

@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu b/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
-index a63597ab0..fdc3accfb 100644
+index 3ef266bd5..8ea2a848c 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
-@@ -2378,6 +2378,12 @@ int ggml_cuda_own_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * c
+@@ -2305,6 +2305,12 @@ int ggml_cuda_own_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * c
              ggml_cuda_lf_kq8_mul_mat_add(*cuda_ctx, cgraph->nodes[i], cgraph->nodes[i + 1])) {
          return 1;
      }
@@ -16,7 +16,7 @@ index a63597ab0..fdc3accfb 100644
      // A SCALED matmul (upstream a38695013 moved the weight scale onto the matmul operand, src[2+i] / src[3+i]) must
      // not enter a fused arm that does not thread that scale: the arm elides the graph node that would have applied it
 diff --git a/ggml/src/ggml-cuda/lf-kq-blas.cu b/ggml/src/ggml-cuda/lf-kq-blas.cu
-index 94eee7393..78c2f7222 100644
+index 3690748c3..f81930d57 100644
 --- a/ggml/src/ggml-cuda/lf-kq-blas.cu
 +++ b/ggml/src/ggml-cuda/lf-kq-blas.cu
 @@ -22,6 +22,18 @@
@@ -38,7 +38,7 @@ index 94eee7393..78c2f7222 100644
  #endif // defined(FRANK_HIPBLASLT)
  
  namespace {
-@@ -816,6 +828,8 @@ struct lf_blt_shape {
+@@ -819,6 +831,8 @@ struct lf_blt_shape {
      hipblasLtMatrixLayout_t la = nullptr, lb = nullptr, lc = nullptr;
      hipblasLtMatmulAlgo_t   algo{};
      size_t                  ws = 0;
@@ -47,8 +47,8 @@ index 94eee7393..78c2f7222 100644
  };
  struct lf_blt_state {
      std::mutex mutex;
-@@ -823,7 +837,12 @@ struct lf_blt_state {
-     std::map<std::tuple<int, int, int>, lf_blt_shape> shapes;
+@@ -829,7 +843,12 @@ struct lf_blt_state {
+     std::map<std::tuple<int, int, int, int>, lf_blt_shape> shapes;   // (device, M, T, K)
      // fp8 activations + batch scale per stream, kept across the MUL_MATs of one graph that read the same input
      struct act { uint8_t * ptr = nullptr; size_t size = 0; const void * x_src = nullptr; const void * x_data = nullptr;
 -                 int T = 0, K = 0; uint64_t gen = 0; };
@@ -61,7 +61,7 @@ index 94eee7393..78c2f7222 100644
      std::map<cudaStream_t, act> acts;
  };
  std::atomic<uint64_t> g_lf_fp8_graph_gen{1}; // advanced at every graph start: invalidates the converted inputs
-@@ -841,19 +860,12 @@ static int lf_blt_algo_mode() {
+@@ -847,19 +866,12 @@ static int lf_blt_algo_mode() {
      return m;
  }
  
@@ -79,14 +79,14 @@ index 94eee7393..78c2f7222 100644
 +// what the hipBLASLt path runs, also asked ahead by the external kernel's fragment mode (lf_ext_frag_blt); sxp: the B scale pointer
 +// (the heuristic offers the solutions with a B scale only when it is set).  The caller holds st.mutex.
 +static lf_blt_shape & lf_blt_prepare(lf_blt_state & st, const int M, const int T, const int K, const float * sxp) {
-     lf_blt_shape & sh = st.shapes[{M, T, K}];
+     lf_blt_shape & sh = st.shapes[{ggml_cuda_get_device(), M, T, K}];
 -    const bool fresh = sh.desc == nullptr;
 -    if (fresh) {
 +    if (sh.desc == nullptr) {
          LF_BLT_CHECK(hipblasLtMatmulDescCreate(&sh.desc, HIPBLAS_COMPUTE_32F, HIP_R_32F));
          const hipblasOperation_t ta = HIPBLAS_OP_T, tb = HIPBLAS_OP_N;
          const hipblasLtPointerMode_t pm = HIPBLASLT_POINTER_MODE_ALPHA_DEVICE_VECTOR_BETA_HOST;
-@@ -864,7 +876,6 @@ void lf_blt_gemm_q(ggml_backend_cuda_context & ctx, lf_blt_state & st, const flo
+@@ -870,7 +882,6 @@ void lf_blt_gemm_q(ggml_backend_cuda_context & ctx, lf_blt_state & st, const flo
          LF_BLT_CHECK(hipblasLtMatrixLayoutCreate(&sh.lb, HIP_R_8F_E4M3, K, T, K));
          LF_BLT_CHECK(hipblasLtMatrixLayoutCreate(&sh.lc, HIP_R_32F, M, T, M));
      }
@@ -94,7 +94,7 @@ index 94eee7393..78c2f7222 100644
      LF_BLT_CHECK(hipblasLtMatmulDescSetAttribute(sh.desc, HIPBLASLT_MATMUL_DESC_B_SCALE_POINTER, &sxp, sizeof(sxp)));
  
      // algorithm choice: the heuristic's first candidate (default; no timing, the same choice every run), or with
-@@ -874,8 +885,7 @@ void lf_blt_gemm_q(ggml_backend_cuda_context & ctx, lf_blt_state & st, const flo
+@@ -880,8 +891,7 @@ void lf_blt_gemm_q(ggml_backend_cuda_context & ctx, lf_blt_state & st, const flo
      // first candidate, timed = the fastest candidate timed on the first full batch (T % 512 == 0) of each shape (old behaviour;
      // the choice, and so the outputs, can differ from run to run)
      const int algo_mode = lf_blt_algo_mode();
@@ -104,7 +104,7 @@ index 94eee7393..78c2f7222 100644
          const size_t ws_max = 64ull << 20;
          hipblasLtMatmulPreference_t pref;
          LF_BLT_CHECK(hipblasLtMatmulPreferenceCreate(&pref));
-@@ -915,7 +925,7 @@ void lf_blt_gemm_q(ggml_backend_cuda_context & ctx, lf_blt_state & st, const flo
+@@ -921,7 +931,7 @@ void lf_blt_gemm_q(ggml_backend_cuda_context & ctx, lf_blt_state & st, const flo
          sh.ws   = res[bi].workspaceSize;
          if (lf_kq_log()) fprintf(stderr, "LF_FP8 blaslt M=%d N=%d K=%d: priority-list choice %d (rank %d of %d candidates)\n",
                                M, T, K, hipblaslt_ext::getIndexFromAlgo(res[bi].algo), rank_of(bi), nres);
@@ -113,7 +113,7 @@ index 94eee7393..78c2f7222 100644
          // a prompt's odd-sized last batch: every prompt length is a new shape, so timing it would re-tune on almost every
          // request -- take the heuristic's first candidate
          const size_t ws_max = 64ull << 20;
-@@ -929,7 +939,26 @@ void lf_blt_gemm_q(ggml_backend_cuda_context & ctx, lf_blt_state & st, const flo
+@@ -935,7 +945,26 @@ void lf_blt_gemm_q(ggml_backend_cuda_context & ctx, lf_blt_state & st, const flo
          if (nres == 0) GGML_ABORT("hipBLASLt has no fp8 algorithm for M=%d N=%d K=%d", M, T, K);
          sh.algo = res[0].algo;
          sh.ws   = res[0].workspaceSize;
@@ -141,7 +141,7 @@ index 94eee7393..78c2f7222 100644
          // pick the fastest of the heuristic's candidates on the real operands (the last run leaves the right result)
          const size_t ws_max = 64ull << 20;
          hipblasLtMatmulPreference_t pref;
-@@ -970,13 +999,475 @@ void lf_blt_gemm_q(ggml_backend_cuda_context & ctx, lf_blt_state & st, const flo
+@@ -976,13 +1005,475 @@ void lf_blt_gemm_q(ggml_backend_cuda_context & ctx, lf_blt_state & st, const flo
                                   &sh.algo, ws.get(), sh.ws, stream));
  }
  
@@ -421,7 +421,7 @@ index 94eee7393..78c2f7222 100644
 +        if (frag) GGML_ABORT("FRANK_KQ_BLAS_EXT_FRAG: no kernel %s", k.name.c_str());
 +        return false;
 +    }
-+    st.shapes[{M, T, K}];   // as the hipBLASLt path leaves it: ggml_cuda_lf_kq_fp8_ready answers the same
++    st.shapes[{ggml_cuda_get_device(), M, T, K}];   // as the hipBLASLt path leaves it: ggml_cuda_lf_kq_fp8_ready answers the same
 +    const bool check = e.check > 0 && !e.checked.count({M, T, K}) && !capturing;
 +    ggml_cuda_pool_alloc<float> ref(ctx.pool());
 +    if (check) {
@@ -592,7 +592,7 @@ index 94eee7393..78c2f7222 100644
 +    if (!ask) return !lf_ext_gsu_embedded() && lf_ext_split(M, T, K) > 1;
 +    lf_blt_shape & sh = lf_blt_prepare(st, (int) M, T, K, sx);
 +    if (sh.ext < 0) {
-+        const std::string name = hipblaslt_ext::getSolutionNameFromAlgo(st.handle, sh.algo);
++        const std::string name = hipblaslt_ext::getSolutionNameFromAlgo(st.h(), sh.algo);
 +        bool same = false;
 +        for (const char * r : LF_EXT_REF_SOLUTIONS) same = same || name == r;
 +        const int64_t gsu = lf_ext_gsu(M, T, K);
@@ -621,7 +621,7 @@ index 94eee7393..78c2f7222 100644
      if (ac.size < act_bytes) {
          if (ac.ptr) {
              CUDA_CHECK(cudaStreamSynchronize(stream));
-@@ -987,28 +1478,45 @@ void lf_blt_gemm(ggml_backend_cuda_context & ctx, lf_blt_state & st, const ggml_
+@@ -993,28 +1484,45 @@ void lf_blt_gemm(ggml_backend_cuda_context & ctx, lf_blt_state & st, const ggml_
          ac.x_src = nullptr;
      }
      uint8_t * xqp = ac.ptr;
@@ -679,7 +679,7 @@ index 94eee7393..78c2f7222 100644
  }
  
  // ------------------------------------------------------------------------------------------------ K-quant -> fp8 (K1 fp8 mode)
-@@ -1179,26 +1687,26 @@ __global__ void lf_kq8_topk_merge(const unsigned long long * __restrict__ cand,
+@@ -1185,26 +1693,26 @@ __global__ void lf_kq8_topk_merge(const unsigned long long * __restrict__ cand,
      if (threadIdx.x == 0) *gbits = (unsigned int) (key[0] >> 32);
  }
  
@@ -711,7 +711,7 @@ index 94eee7393..78c2f7222 100644
      }
      if (blockIdx.x == 0 && threadIdx.x == 0) *sx = amax > 0.f ? amax / 448.f : 1.f;
  #else
-@@ -1222,8 +1730,8 @@ __global__ void lf_kq8_f16_to_fp8_keep(const half * __restrict__ w16, const floa
+@@ -1228,8 +1736,8 @@ __global__ void lf_kq8_f16_to_fp8_keep(const half * __restrict__ w16, const floa
      const float h0 = __low2float(a), h1 = __high2float(a), h2 = __low2float(b), h3 = __high2float(b);
      int w = __builtin_amdgcn_cvt_pk_fp8_f32(h0 * inv, h1 * inv, 0, false);
      w     = __builtin_amdgcn_cvt_pk_fp8_f32(h2 * inv, h3 * inv, w, true);
@@ -722,7 +722,7 @@ index 94eee7393..78c2f7222 100644
      const unsigned int p = *(const unsigned int *) (pos + c);
      if (p != 0u) {
          // the residuals against the exact products (one rounding, independent of the compiler's contraction choices)
-@@ -1233,8 +1741,8 @@ __global__ void lf_kq8_f16_to_fp8_keep(const half * __restrict__ w16, const floa
+@@ -1239,8 +1747,8 @@ __global__ void lf_kq8_f16_to_fp8_keep(const half * __restrict__ w16, const floa
          for (int l = 0; l < 4; ++l) {
              const int slot = (int) ((p >> (8 * l)) & 0xffu);
              if (slot == 0) continue;
@@ -733,7 +733,7 @@ index 94eee7393..78c2f7222 100644
          }
      }
  #else
-@@ -1252,6 +1760,9 @@ struct lf_kq8_act {
+@@ -1258,6 +1766,9 @@ struct lf_kq8_act {
      // the channel amax filled by the producer of this input (ggml_cuda_lf_kq8_amax_take), valid until the buffer is reused
      const void * pre_src = nullptr; const void * pre_data = nullptr;
      int pre_T = 0, pre_K = 0, pre_k = 0; uint64_t pre_gen = 0;
@@ -743,7 +743,7 @@ index 94eee7393..78c2f7222 100644
  };
  std::map<cudaStream_t, lf_kq8_act> g_lf_kq8_acts;   // under lf_blt().mutex
  
-@@ -1277,7 +1788,7 @@ struct lf_kq8_act_layout {
+@@ -1283,7 +1794,7 @@ struct lf_kq8_act_layout {
          const int Kp = K + 2 * kk;
          o_sx  = ((size_t) T * Kp + 255) / 256 * 256;
          o_g   = o_sx + 64; o_idx = o_g + 64; o_cb = o_idx + ((size_t) kk * 4 + 255) / 256 * 256;
@@ -752,7 +752,7 @@ index 94eee7393..78c2f7222 100644
          seg   = (K + G - 1) / G;
          o_ps  = o_cb + ((size_t) K * 4 + 255) / 256 * 256;
          o_cd  = o_ps + ((size_t) K + 255) / 256 * 256;
-@@ -1344,8 +1855,8 @@ __global__ void lf_kq8_q_to_fp8(const void * __restrict__ vx, const float * __re
+@@ -1350,8 +1861,8 @@ __global__ void lf_kq8_q_to_fp8(const void * __restrict__ vx, const float * __re
          w[q] = __builtin_amdgcn_cvt_pk_fp8_f32(h[4 * q + 0] * inv, h[4 * q + 1] * inv, 0, false);
          w[q] = __builtin_amdgcn_cvt_pk_fp8_f32(h[4 * q + 2] * inv, h[4 * q + 3] * inv, w[q], true);
      }
@@ -763,7 +763,7 @@ index 94eee7393..78c2f7222 100644
      if (k == 0) return;
  #pragma unroll
      for (int q = 0; q < 2; ++q) {
-@@ -1359,8 +1870,8 @@ __global__ void lf_kq8_q_to_fp8(const void * __restrict__ vx, const float * __re
+@@ -1365,8 +1876,8 @@ __global__ void lf_kq8_q_to_fp8(const void * __restrict__ vx, const float * __re
          for (int l = 0; l < 4; ++l) {
              const int slot = (int) ((p >> (8 * l)) & 0xffu);
              if (slot == 0) continue;
@@ -774,7 +774,7 @@ index 94eee7393..78c2f7222 100644
          }
      }
  #else
-@@ -1528,8 +2039,8 @@ __global__ void lf_kq8_direct_to_fp8(const void * __restrict__ vx, const float *
+@@ -1534,8 +2045,8 @@ __global__ void lf_kq8_direct_to_fp8(const void * __restrict__ vx, const float *
              w[v][q] = __builtin_amdgcn_cvt_pk_fp8_f32(h[v][4 * q + 2] * inv, h[v][4 * q + 3] * inv, w[v][q], true);
          }
      }
@@ -785,7 +785,7 @@ index 94eee7393..78c2f7222 100644
      if (k == 0) return;
  #pragma unroll
      for (int v = 0; v < 2; ++v) {
-@@ -1546,8 +2057,8 @@ __global__ void lf_kq8_direct_to_fp8(const void * __restrict__ vx, const float *
+@@ -1552,8 +2063,8 @@ __global__ void lf_kq8_direct_to_fp8(const void * __restrict__ vx, const float *
              for (int l = 0; l < 4; ++l) {
                  const int slot = (int) ((p >> (8 * l)) & 0xffu);
                  if (slot == 0) continue;
@@ -796,7 +796,7 @@ index 94eee7393..78c2f7222 100644
              }
          }
      }
-@@ -1557,6 +2068,127 @@ __global__ void lf_kq8_direct_to_fp8(const void * __restrict__ vx, const float *
+@@ -1563,6 +2074,127 @@ __global__ void lf_kq8_direct_to_fp8(const void * __restrict__ vx, const float *
  #endif // defined(RDNA4)
  }
  
@@ -924,7 +924,7 @@ index 94eee7393..78c2f7222 100644
  // the same values as f16 (K1's f16 mode), in to_fp16's layout: one 16-byte store per thread
  template <typename DEC>
  __launch_bounds__(256)
-@@ -1621,9 +2253,15 @@ static void lf_kq8_check_report(const char * what, const ggml_type type, const i
+@@ -1627,9 +2259,15 @@ static void lf_kq8_check_report(const char * what, const ggml_type type, const i
  template <typename DEC, typename DQ, ggml_type TYPE>
  void lf_kq8_direct_to_fp8_cuda(const void * vx, const float * scale, const uint8_t * pos, const int k, uint8_t * w8, const int K, const int ld,
          const int64_t nsb, cudaStream_t stream) {
@@ -941,7 +941,7 @@ index 94eee7393..78c2f7222 100644
      auto ref = [&](uint8_t * o) { lf_kq8_q_to_fp8<DQ><<<(unsigned) ((nsb + 7) / 8), dim3(DQ::nthr, 256 / DQ::nthr), 0, stream>>>(vx, scale, pos, k, o, K, ld, nsb); };
      lf_kq8_check_report("fp8", TYPE, nsb / (K / QK_K) * ld, direct, ref, stream);
  }
-@@ -1632,9 +2270,15 @@ void lf_kq8_direct_to_fp8_cuda(const void * vx, const float * scale, const uint8
+@@ -1638,9 +2276,15 @@ void lf_kq8_direct_to_fp8_cuda(const void * vx, const float * scale, const uint8
  template <typename DEC, ggml_type TYPE>
  void lf_kq8_direct2_to_fp8_cuda(const void * vx, const float * scale, const uint8_t * pos, const int k, uint8_t * w8, const int K, const int ld,
          const int64_t nsb, cudaStream_t stream) {
@@ -958,7 +958,7 @@ index 94eee7393..78c2f7222 100644
      const int64_t n = nsb * QK_K;
      auto ref = [&](uint8_t * o) {
          half * w16;
-@@ -1730,6 +2374,47 @@ void ggml_cuda_lf_fp8_gemm(ggml_backend_cuda_context & ctx, const ggml_tensor *
+@@ -1736,6 +2380,47 @@ void ggml_cuda_lf_fp8_gemm(ggml_backend_cuda_context & ctx, const ggml_tensor *
  #endif // defined(FRANK_HIPBLASLT)
  }
  
@@ -968,7 +968,7 @@ index 94eee7393..78c2f7222 100644
 +    cudaStream_t stream = ctx.stream();
 +    lf_blt_state & st = lf_blt();
 +    std::lock_guard<std::mutex> lock(st.mutex);
-+    if (!st.handle) LF_BLT_CHECK(hipblasLtCreate(&st.handle));
++    if (!st.h()) LF_BLT_CHECK(hipblasLtCreate(&st.h()));
 +    const bool frag = lf_ext_frag() && K % 64 == 0;   // the activations' layout, per input
 +    const std::pair<uint8_t *, float *> A = lf_blt_act(st, src1, (const float *) src1->data, T, K, frag, stream);
 +    const bool ext = frag && !lf_ext_frag_blt(st, M, T, K, A.second);   // this GEMM on the external kernel (hipBLASLt's bits)
@@ -1006,7 +1006,7 @@ index 94eee7393..78c2f7222 100644
  bool ggml_cuda_lf_kq_fp8_ready(const ggml_tensor * src0, const int device, const int M, const int T, const int K) {
  #if defined(FRANK_HIPBLASLT)
      if (lf_kq8_scale_lookup(src0, device) == nullptr) return false;
-@@ -1825,24 +2510,32 @@ static bool lf_kq8_preconv_on() {
+@@ -1831,24 +2516,32 @@ static bool lf_kq8_preconv_on() {
  
  // the KEEP weight conversion of src0 into w8 (row stride K + 2 kk): one step from the quantized blocks, or (the first use, which
  // also takes the row scales, and types without a one-step kernel) dequantize to f16 in row chunks, then f16 -> fp8
@@ -1043,7 +1043,7 @@ index 94eee7393..78c2f7222 100644
      }
  }
  
-@@ -1885,24 +2578,17 @@ static std::vector<lf_kq8_later> lf_kq8_later_readers(const int device, const gg
+@@ -1891,24 +2584,17 @@ static std::vector<lf_kq8_later> lf_kq8_later_readers(const int device, const gg
  }
  #endif // defined(FRANK_HIPBLASLT)
  
@@ -1067,7 +1067,7 @@ index 94eee7393..78c2f7222 100644
 -
 -    lf_blt_state & st = lf_blt();
 -    std::lock_guard<std::mutex> lock(st.mutex);
--    if (!st.handle) LF_BLT_CHECK(hipblasLtCreate(&st.handle));
+-    if (!st.h()) LF_BLT_CHECK(hipblasLtCreate(&st.h()));
 -
 -    // activations: once per input and graph
 -    lf_kq8_act & ac = g_lf_kq8_acts[stream];
@@ -1077,7 +1077,7 @@ index 94eee7393..78c2f7222 100644
      const int G = L.G, seg = L.seg;
      lf_kq8_act_reserve(ac, L.need, stream);
      uint8_t      * xq  = (uint8_t *) ac.ptr;
-@@ -1939,10 +2625,42 @@ static void ggml_cuda_lf_kq_fp8_keep_mul_mat(ggml_backend_cuda_context & ctx, co
+@@ -1945,10 +2631,42 @@ static void ggml_cuda_lf_kq_fp8_keep_mul_mat(ggml_backend_cuda_context & ctx, co
              if (ggml_cuda_fp8_pow2_on()) {
                  ggml_cuda_fp8_pow2_bits(gb, 1, stream);   // FRANK_FP8_POW2: a power-of-two scale (fp8-pow2.cuh)
              }
@@ -1104,7 +1104,7 @@ index 94eee7393..78c2f7222 100644
 +
 +    lf_blt_state & st = lf_blt();
 +    std::lock_guard<std::mutex> lock(st.mutex);
-+    if (!st.handle) LF_BLT_CHECK(hipblasLtCreate(&st.handle));
++    if (!st.h()) LF_BLT_CHECK(hipblasLtCreate(&st.h()));
 +
 +    // activations: once per input and graph
 +    lf_kq8_act & ac = g_lf_kq8_acts[stream];
@@ -1121,7 +1121,7 @@ index 94eee7393..78c2f7222 100644
  
      // weights: the plain fp8 conversion (row stride Kp) and the kept channels' two extra columns
      const uint8_t * posw = pos;
-@@ -1957,7 +2675,7 @@ static void ggml_cuda_lf_kq_fp8_keep_mul_mat(ggml_backend_cuda_context & ctx, co
+@@ -1963,7 +2681,7 @@ static void ggml_cuda_lf_kq_fp8_keep_mul_mat(ggml_backend_cuda_context & ctx, co
              pr.e.clear();
              const std::vector<lf_kq8_later> later = lf_kq8_later_readers(ctx.device, dst, x_src, T, K, kk, gen);
              size_t need = 0;
@@ -1130,7 +1130,7 @@ index 94eee7393..78c2f7222 100644
              if (need > pr.size) {
                  if (pr.ptr) {
                      CUDA_CHECK(cudaStreamSynchronize(stream));
-@@ -1969,9 +2687,10 @@ static void ggml_cuda_lf_kq_fp8_keep_mul_mat(ggml_backend_cuda_context & ctx, co
+@@ -1975,9 +2693,10 @@ static void ggml_cuda_lf_kq_fp8_keep_mul_mat(ggml_backend_cuda_context & ctx, co
              }
              size_t off = 0;
              for (const lf_kq8_later & l : later) {
@@ -1143,7 +1143,7 @@ index 94eee7393..78c2f7222 100644
              }
          } else {
              ++pr.hits;
-@@ -1990,8 +2709,8 @@ static void ggml_cuda_lf_kq_fp8_keep_mul_mat(ggml_backend_cuda_context & ctx, co
+@@ -1996,8 +2715,8 @@ static void ggml_cuda_lf_kq_fp8_keep_mul_mat(ggml_backend_cuda_context & ctx, co
      }
      ggml_cuda_pool_alloc<uint8_t> w8(ctx.pool());
      if (w8p == nullptr) {
@@ -1154,7 +1154,7 @@ index 94eee7393..78c2f7222 100644
          w8p = w8.get();
      }
      if (first) {
-@@ -1999,7 +2718,24 @@ static void ggml_cuda_lf_kq_fp8_keep_mul_mat(ggml_backend_cuda_context & ctx, co
+@@ -2005,7 +2724,24 @@ static void ggml_cuda_lf_kq_fp8_keep_mul_mat(ggml_backend_cuda_context & ctx, co
          std::lock_guard<std::mutex> lock8(c.mutex);
          c.scale[{src0->data, src0->ne[0], src0->ne[1], ctx.device}] = scale;
      }
@@ -1180,7 +1180,7 @@ index 94eee7393..78c2f7222 100644
      CUDA_CHECK(cudaGetLastError());
  #else
      GGML_UNUSED_VARS(ctx, src0, src1, dst, kk, y, c);
-@@ -2123,7 +2859,7 @@ unsigned int * ggml_cuda_lf_kq8_amax_take(ggml_backend_cuda_context & ctx, const
+@@ -2129,7 +2865,7 @@ unsigned int * ggml_cuda_lf_kq8_amax_take(ggml_backend_cuda_context & ctx, const
      lf_blt_state & st = lf_blt();
      std::lock_guard<std::mutex> lock(st.mutex);
      lf_kq8_act & ac = g_lf_kq8_acts[stream];
@@ -1189,7 +1189,7 @@ index 94eee7393..78c2f7222 100644
      lf_kq8_act_reserve(ac, L.need, stream);
      unsigned int * cb = (unsigned int *) (ac.ptr + L.o_cb);
      CUDA_CHECK(cudaMemsetAsync(cb, 0, (size_t) K * 4, stream));
-@@ -2138,6 +2874,263 @@ unsigned int * ggml_cuda_lf_kq8_amax_take(ggml_backend_cuda_context & ctx, const
+@@ -2144,6 +2880,263 @@ unsigned int * ggml_cuda_lf_kq8_amax_take(ggml_backend_cuda_context & ctx, const
  }
  
  
@@ -1323,7 +1323,7 @@ index 94eee7393..78c2f7222 100644
 +
 +    lf_blt_state & st = lf_blt();
 +    std::lock_guard<std::mutex> lock(st.mutex);
-+    if (!st.handle) LF_BLT_CHECK(hipblasLtCreate(&st.handle));
++    if (!st.h()) LF_BLT_CHECK(hipblasLtCreate(&st.h()));
 +    const std::pair<uint8_t *, float *> A = lf_blt_act(st, src1, (const float *) src1->data, T, K, true, stream);
 +    if (lf_ext_frag_blt(st, F, T, K, A.second)) return 0;   // the unfused GEMMs would run on hipBLASLt (another summation order)
 +    if (lf_ext_split(F, T, K) > 1) return 0;   // the unfused GEMMs would split K (another summation order)
@@ -1335,7 +1335,7 @@ index 94eee7393..78c2f7222 100644
 +    ggml_cuda_lf_mxfp4_to_fp8_frag(wu, eu, w8.get(), 2, stream);
 +    lf_kq8_glu_scales<<<(2 * F + 255) / 256, 256, 0, stream>>>(ag, au, av.get(), F);
 +    CUDA_CHECK(cudaMemsetAsync(cbits.get(), 0, (size_t) F * 4, stream));
-+    st.shapes[{F, T, K}];   // as the unfused path leaves them
++    st.shapes[{ggml_cuda_get_device(), F, T, K}];   // as the unfused path leaves them
 +    lf_ext_glu_run(ctx, e, glu, cbits.get(), w8.get(), A.first, av.get(), A.second, F, T, K, [&](float * yg, float * yu) {
 +        ggml_cuda_pool_alloc<uint8_t> wgp(ctx.pool(), (size_t) F * K), wup(ctx.pool(), (size_t) F * K);
 +        ggml_cuda_lf_mxfp4_to_fp8_frag(wg, eg, wgp.get(), 0, stream);
@@ -1411,7 +1411,7 @@ index 94eee7393..78c2f7222 100644
 +    lf_kq8_act_ptrs P;
 +    {
 +        std::lock_guard<std::mutex> lock(st.mutex);
-+        if (!st.handle) LF_BLT_CHECK(hipblasLtCreate(&st.handle));
++        if (!st.h()) LF_BLT_CHECK(hipblasLtCreate(&st.h()));
 +        lf_kq8_act & ac = g_lf_kq8_acts[stream];
 +        lf_kq8_act_reserve(ac, std::max(Li.need, Ld.need), stream);
 +        P = lf_kq8_act_prepare(ac, src1, T, K, kk, true, stream);
@@ -1434,7 +1434,7 @@ index 94eee7393..78c2f7222 100644
 +    GGML_ASSERT(lf_kq8_frag_il(wg->type, wg->data, sg, P.pos, kk, w8.get(), K, Kp, F, 1, stream));
 +    GGML_ASSERT(lf_kq8_frag_il(wu->type, wu->data, su, P.pos, kk, w8.get(), K, Kp, F, 2, stream));
 +    lf_kq8_glu_scales<<<(2 * F + 255) / 256, 256, 0, stream>>>(sg, su, av.get(), F);
-+    st.shapes[{F, T, Kp}];   // as the unfused path leaves them
++    st.shapes[{ggml_cuda_get_device(), F, T, Kp}];   // as the unfused path leaves them
 +    lf_ext_glu_run(ctx, e, glu, cbits, w8.get(), P.xq, av.get(), P.sx, F, T, Kp, [&](float * yg, float * yu) {
 +        ggml_cuda_pool_alloc<uint8_t> wgp(ctx.pool(), (size_t) F * Kp), wup(ctx.pool(), (size_t) F * Kp);
 +        GGML_ASSERT(lf_kq8_frag_il(wg->type, wg->data, sg, P.pos, kk, wgp.get(), K, Kp, F, 0, stream));
@@ -1454,19 +1454,20 @@ index 94eee7393..78c2f7222 100644
  // stand down for both.  ggml_cuda_lf_kq_blas_will_take stays K1's own answer (the fp8 producer and KEEP fusions key on it).
  bool ggml_cuda_lf_kq_blas_will_take_any(const ggml_tensor * mm) {
 diff --git a/ggml/src/ggml-cuda/lf-kq-blas.cuh b/ggml/src/ggml-cuda/lf-kq-blas.cuh
-index 2ff806135..9dd9dadfe 100644
+index 4d33e2796..d583883f3 100644
 --- a/ggml/src/ggml-cuda/lf-kq-blas.cuh
 +++ b/ggml/src/ggml-cuda/lf-kq-blas.cuh
-@@ -1,5 +1,7 @@
- #pragma once
- #include "common.cuh"
+@@ -7,6 +7,8 @@
+ #include "common-fastdiv.cuh"
+ #include "common-float.cuh"
+ #include "common-math.cuh"
 +
 +#include <functional>
  // K1: prefill GEMM of quantized weights through hipBLASLt (RDNA4), in fp8 (FRANK_KQ_BLAS=fp8, the default when every device
  // is a gfx1201) or as f16 (FRANK_KQ_BLAS=f16, described here); FRANK_KQ_BLAS=0 turns it off (unset with FRANK_ALL=0: off).
  // FRANK_KQ_BLAS_ALGOS selects how the f16 GEMM's algorithms are
-@@ -45,6 +47,13 @@ int          ggml_cuda_lf_kq_blas_fp8_shapes();
- bool ggml_cuda_lf_fp8_gemm_ready(int M, int T, int K);
+@@ -52,6 +54,13 @@ int          ggml_cuda_lf_kq_blas_fp8_shapes();
+ bool ggml_cuda_lf_fp8_gemm_ready(int device, int M, int T, int K);
  void ggml_cuda_lf_fp8_gemm(ggml_backend_cuda_context & ctx, const ggml_tensor * src1, const float * av, const uint8_t * w8, float * y,
                             int M, int T, int K, const float * c = nullptr);
 +// the same GEMM with the weight conversion as a callback (M4): in the fragment mode (FRANK_KQ_BLAS_EXT_FRAG, K a multiple of 64)
@@ -1479,7 +1480,7 @@ index 2ff806135..9dd9dadfe 100644
  
  // v3.3: the channel amax of the KEEP path folded into the kernel that writes the activation (a GLU, a gated unary fused with
  // its MUL, or an RMS_NORM fused with its MUL), instead of a pass of its own over the activation.  ggml_cuda_try_fuse calls ggml_cuda_lf_kq8_amax_mark for every
-@@ -56,4 +65,8 @@ void ggml_cuda_lf_fp8_gemm(ggml_backend_cuda_context & ctx, const ggml_tensor *
+@@ -63,4 +72,8 @@ void ggml_cuda_lf_fp8_gemm(ggml_backend_cuda_context & ctx, const ggml_tensor *
  // is marked too: its batch amax is then the largest channel amax, one small kernel instead of a pass over the activation.
  void           ggml_cuda_lf_kq8_amax_mark(ggml_backend_cuda_context & ctx, const ggml_cgraph * cgraph, int i);
  unsigned int * ggml_cuda_lf_kq8_amax_take(ggml_backend_cuda_context & ctx, const ggml_tensor * producer, int64_t * row_len);
@@ -1489,7 +1490,7 @@ index 2ff806135..9dd9dadfe 100644
 +void ggml_cuda_lf_glu_ref(const float * gate, const float * up, float * dst, int64_t n, int64_t nrows, unsigned int * cbits, cudaStream_t stream);
  
 diff --git a/ggml/src/ggml-cuda/lf-mxfp4.cu b/ggml/src/ggml-cuda/lf-mxfp4.cu
-index 6b86b08a5..b3401f700 100644
+index 97cfcda46..06c587518 100644
 --- a/ggml/src/ggml-cuda/lf-mxfp4.cu
 +++ b/ggml/src/ggml-cuda/lf-mxfp4.cu
 @@ -606,6 +606,54 @@ __global__ void lf_mxfp4_to_fp8_flat(const uint8_t * __restrict__ w, const size_
@@ -1615,10 +1616,10 @@ index 6b86b08a5..b3401f700 100644
      if (lf_mode() == 0 || mm == nullptr || mm->op != GGML_OP_MUL_MAT) return false;
      const ggml_tensor * src0 = mm->src[0], * src1 = mm->src[1];
 diff --git a/ggml/src/ggml-cuda/lf-mxfp4.cuh b/ggml/src/ggml-cuda/lf-mxfp4.cuh
-index 3e02937fd..01bc04ab9 100644
+index e3f635d4c..31d16ffab 100644
 --- a/ggml/src/ggml-cuda/lf-mxfp4.cuh
 +++ b/ggml/src/ggml-cuda/lf-mxfp4.cuh
-@@ -24,3 +24,9 @@ bool ggml_cuda_lf_mxfp4_mul_mat_add(ggml_backend_cuda_context & ctx, const ggml_
+@@ -31,3 +31,9 @@ bool ggml_cuda_lf_mxfp4_mul_mat_add(ggml_backend_cuda_context & ctx, const ggml_
  void ggml_cuda_lf_mxfp4_graph_begin();
  // the fusions that would take an MXFP4 prefill matmul (dense gate+up pair, swiglu -> mmq down) stand down for this path
  bool ggml_cuda_lf_mxfp4_will_take(const ggml_tensor * mm);
@@ -1629,10 +1630,10 @@ index 3e02937fd..01bc04ab9 100644
 +// GEMM (2M rows in groups of four)
 +void ggml_cuda_lf_mxfp4_to_fp8_frag(const ggml_tensor * src0, const uint8_t * emax, uint8_t * w8, int il, cudaStream_t stream);
 diff --git a/ggml/src/ggml-cuda/unary.cu b/ggml/src/ggml-cuda/unary.cu
-index 2c55e0661..e006e767e 100644
+index e1cd4693a..823f3de0e 100644
 --- a/ggml/src/ggml-cuda/unary.cu
 +++ b/ggml/src/ggml-cuda/unary.cu
-@@ -744,6 +744,12 @@ void ggml_cuda_op_unary_gated(ggml_backend_cuda_context & ctx, ggml_tensor * dst
+@@ -703,6 +703,12 @@ void ggml_cuda_op_unary_gated(ggml_backend_cuda_context & ctx, ggml_tensor * dst
      }
  }
  
@@ -1646,10 +1647,10 @@ index 2c55e0661..e006e767e 100644
      ggml_cuda_op_unary_gated<op_relu>(ctx, dst);
  }
 diff --git a/ggml/src/ggml-hip/CMakeLists.txt b/ggml/src/ggml-hip/CMakeLists.txt
-index b3bf854dc..de85c8598 100644
+index 4bac1ff4e..61140ef5c 100644
 --- a/ggml/src/ggml-hip/CMakeLists.txt
 +++ b/ggml/src/ggml-hip/CMakeLists.txt
-@@ -254,3 +254,44 @@ if (FRANK_HIPBLASLT)
+@@ -233,3 +233,44 @@ if (FRANK_HIPBLASLT)
          message(STATUS "FRANK_HIPBLASLT: hipBLASLt not found, FRANK_KQ_BLAS compiled out")
      endif()
  endif()

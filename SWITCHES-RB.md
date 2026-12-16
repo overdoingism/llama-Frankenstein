@@ -58,8 +58,6 @@ list says so, and turns the own parts off ([SWITCHES.md](SWITCHES.md#turning-eve
 - `GGML_CUDA_WDDM_FREE` (G3): in RB nothing calls the code that reads it; here it acts on Windows (see its row).
 
 **Not read**
-- `GGML_CUDA_DISABLE_SNAKE`, `GGML_CUDA_DISABLE_FUSED_ADDMUL`: official llama.cpp's matcher does both fusions, switched
-  only by `GGML_CUDA_DISABLE_FUSION`.
 - `test-backend-ops` reads `FRANK_GDN_CHUNKED` instead of `GGML_CUDA_GDN_CHUNKED` and `GGML_CUDA_GDN_CHUNKED_BF16` while
   this repository's Gated DeltaNet dispatch is on.
 
@@ -125,8 +123,6 @@ list says so, and turns the own parts off ([SWITCHES.md](SWITCHES.md#turning-eve
 
 | variable | default | what it does |
 |---|---|---|
-| `GDN_DBG_SKIP_KKT` | off | Presence-only.  Skips the first kernel of RB's chunked prefill, so the output is wrong; for isolating kernels while profiling. |
-| `GDN_DBG_SKIP_SCAN` | off | Presence-only.  Skips the second kernel of RB's chunked prefill (output and state never written): wrong output, for profiling. |
 | `GGML_CUDA_CONCAT_VERIFY` | on | A dim-0 CONCAT with a transposed second input (the convolution input) uses the tiled-transpose kernel from 2 tokens instead of 32.  The same output.  Matters only where the direct convolution does not take that CONCAT. |
 | `GGML_CUDA_FUSE_GATE_BETA_BF16` | on | Decode / verify with BF16 `ssm_alpha` / `ssm_beta`: the gate chain (alpha matmul, ADD dt, SOFTPLUS, MUL a) and the beta matmul as one matvec launch.  The same output. |
 | `GGML_CUDA_FUSE_GATE_BETA_F32` | on | The same for F32 `ssm_alpha` / `ssm_beta` (some GGUFs store them so).  The same output. |
@@ -151,7 +147,6 @@ list says so, and turns the own parts off ([SWITCHES.md](SWITCHES.md#turning-eve
 | `GGML_CUDA_MMF32` | on (RDNA4, RDNA3.5) | Skinny F32 x F32 prefill GEMMs (up to 256 output rows, for example F32 `ssm_alpha` / `ssm_beta`) on a split-K kernel with a fixed reduction tree instead of rocBLAS / hipBLASLt: faster, and the same result in every run.  `0`: off. |
 | `GGML_CUDA_MMQ_FEW_WMMA` | off on RDNA4 | Positive: the few-row (3-16 columns) WMMA MMQ kernel for Q4_K / Q5_K / Q6_K / IQ4_NL on RDNA3 / RDNA4; `0`: off everywhere.  On RDNA4 it is mostly slower than the matvec and its kernel depends on the width, so verify can differ from decode (changes values). |
 | `GGML_CUDA_MMQ_J_MAX` | none | Caps the MMQ tile width J (from 8, at most 128; smaller values are ignored).  For prefill tuning. |
-| `GGML_CUDA_MMVQ_RDNA3_SMALL_M` | `8192` | Dense matvec: the narrow one-warp block for Q4_0 / Q4_1 / Q5_0 / Q5_1, and for Q8_0 weights of 2048 rows up to this.  `0`: the wide table.  RDNA3 only. |
 | `GGML_CUDA_MMVQ_ROW_CONCAT` | on | Two or three 1-token matmuls of one input and K (V / K / Q, or beta / alpha / z) as one k-split matvec launch, each row keeping its own dot product.  The same output.  RDNA4 (even row counts) or RDNA3. |
 | `GGML_CUDA_MMVQ_ROW_CONCAT_MIXED` | on | Lets the row concat join a Q4_K / Q5_K / IQ4_XS launch with a Q6_K segment (the `attn_v` of K-quant "M" mixes).  RDNA4, decode. |
 | `GGML_CUDA_MMVQ_ROW_CONCAT_RDNA4` | on | `0` turns the row concat off on RDNA4 only. |
@@ -164,7 +159,6 @@ list says so, and turns the own parts off ([SWITCHES.md](SWITCHES.md#turning-eve
 | variable | default | what it does |
 |---|---|---|
 | `GGML_CUDA_DISABLE_CONV_FUSION` | off | Presence-only.  Turns off the direct Gated DeltaNet convolution (CONCAT, SSM_CONV, SILU, the snapshot copies and the q / k norm pair as one kernel; the same output).  Acts only with `FRANK_OWN_GDN=0`; otherwise `FRANK_GDN_CONV_FUSION=0` acts instead, and this variable still acts on the other convolution fusions. |
-| `GGML_CUDA_DISABLE_FUSED_ADDMUL` | not read (changed here) | Not read in this build.  Official llama.cpp's matcher runs this fusion (up to 8 chained ADD or MUL nodes in one launch), switched only by `GGML_CUDA_DISABLE_FUSION`. |
 | `GGML_CUDA_DISABLE_FWHT_Q8_1` | off | Presence-only.  Turns off: with a quantized KV cache, the attention-output Hadamard rotation also writes the next quantized matvec's Q8_1 input (the same rounding as the quantize kernel), so the matvec skips its quantize launch. |
 | `GGML_CUDA_DISABLE_GDN_CONV_SNAP` | off | A non-zero integer stops folding the convolution-state snapshot copies into the direct convolution (a match writing the state row itself is then declined).  Acts only with `FRANK_OWN_GDN=0`; otherwise `FRANK_GDN_CONV_SNAP=0` acts instead. |
 | `GGML_CUDA_DISABLE_GDN_CPY` | off (changed here: J3's form only) | A non-zero integer turns off the Gated DeltaNet → CPY fusion (the kernel writes its state snapshot straight into the cache slot).  Here the plain form is official llama.cpp's matcher's; the variable covers J3's anchored form and the beta-sigmoid path. |
@@ -178,10 +172,8 @@ list says so, and turns the own parts off ([SWITCHES.md](SWITCHES.md#turning-eve
 | `GGML_CUDA_DISABLE_ROPE_MROPE_FUSE` | off | Presence-only.  Takes M-RoPE and IMROPE out of the norm + rope fusions (official llama.cpp fuses them with no switch); on Qwen3.5 / 3.8 (IMROPE) that is every norm + rope fusion.  Acts only with `FRANK_OWN_KVW=0` (then on official llama.cpp's test); otherwise `FRANK_KVW_MROPE=0` acts instead. |
 | `GGML_CUDA_DISABLE_ROPE_SETROWS` | off (changed here: two cache pairs only) | A non-zero integer turns off RB's 3-node ROPE + VIEW + SET_ROWS arm (compare `GGML_CUDA_DISABLE_ROPE_SET_ROWS`).  Here that arm takes only a non-BF16 rope into a BF16 cache and a BF16 rope into an F32 cache; the rest is official llama.cpp's matcher's. |
 | `GGML_CUDA_DISABLE_ROPE_SET_ROWS` | off (changed here: see the text) | Presence-only.  Turns off the ROPE + VIEW + SET_ROWS and RMS_NORM + MUL + ROPE + VIEW + SET_ROWS fusions and with them the Q / K pair, not the rotation cache-write folds; for bisection.  Here it still turns off ROPE → SET_ROWS, but the norm + rope forms with an F16 / F32 cache read `FRANK_KVW_ROPE_SET_ROWS=0` (with `FRANK_OWN_KVW` on). |
-| `GGML_CUDA_DISABLE_SNAKE` | not read (changed here) | Not read in this build.  Official llama.cpp's matcher runs the Snake-activation fusion, switched only by `GGML_CUDA_DISABLE_FUSION`. |
-| `GGML_CUDA_DISABLE_SSM_CONV_IN` | off | A non-zero integer turns off: the convolution-input CONCAT (states and the `qkv_mixed` matmul output) written by the matvec epilogue, where the direct convolution does not take it.  Decode and small verify batches. |
+| `GGML_CUDA_DISABLE_SSM_CONV_IN` | off | A non-zero integer turns off: the convolution-input CONCAT (states and the `qkv_mixed` matmul output) written by the matvec epilogue, where the direct convolution does not take it.  Decode and small verify batches, RDNA4 only (from version `2026121621` the epilogue is in RDNA4's own matvec kernel only). |
 | `GGML_CUDA_DISABLE_SSM_PRESCAN` | off | A non-zero integer turns off a decode fusion of SSM_CONV + SILU, the q / k L2_NORM and the gate and beta projections in one kernel.  Its pattern (L2_NORM nodes, Q8_0 alpha / beta) does not occur in Qwen3.5 / 3.8 graphs. |
-| `GGML_CUDA_ENABLE_RDNA3_5_SINGLE_TOKEN_FUSIONS` | off | A non-zero integer re-enables the dense gate + up + GLU vector fusion that RDNA3.5 skips because decode then differs from verify; for comparisons.  RDNA3.5 only. |
 | `GGML_CUDA_FA_COMBINE_Q8` | on | The FA combine step also writes the Q8_1 copy of the attention output that the next quantized matmul needs (made as the quantize kernel makes it), so that matmul skips its quantize.  Tile and vec kernels only; `GGML_CUDA_FA_COMBINE_FWHT` takes precedence. |
 | `GGML_CUDA_FUSE_ADD_RMS_Q8` | on | A residual ADD (up to 8 rows), RMS_NORM and MUL feeding a quantized matvec: one kernel writes the ADD and MUL outputs and the Q8_1 cache.  The same output. |
 | `GGML_CUDA_FUSE_CONT_GATE_Q8_1` | on | CONT of a row-strided view, SIGMOID, MUL, then a quantized matvec (the attention output gate): the gate-to-Q8_1 kernel reads the view itself, so the CONT launches nothing.  The same output. |
@@ -191,16 +183,11 @@ list says so, and turns the own parts off ([SWITCHES.md](SWITCHES.md#turning-eve
 | `GGML_CUDA_FUSE_GDN_CONV_NORM` | on | Folds the q / k L2 norms (RMS_NORM + SCALE, 128-wide heads) into the direct convolution; `0` also stops the direct convolution for 1-token batches.  Acts only with `FRANK_OWN_GDN=0`; otherwise `FRANK_GDN_CONV_NORM` acts instead. |
 | `GGML_CUDA_FUSE_GDN_CONV_VERIFY` | on | Batches of 1-255 tokens (decode and verify) may take the direct convolution; `0`: only 256 or more.  The same output.  RDNA4 / RDNA3.  Acts only with `FRANK_OWN_GDN=0`; otherwise `FRANK_GDN_CONV_VERIFY` acts instead. |
 | `GGML_CUDA_FUSE_GET_ROWS_BATCH` | on | 2-4 consecutive F32 GET_ROWS with one index tensor (the replay layer's pending-input gathers) as one launch.  The same output. |
-| `GGML_CUDA_FUSE_GLU_Q8_1` | on | An F32 GLU feeding a verify-batch quantized matvec also writes the matvec's Q8_1 input.  RDNA4 / RDNA3; off with `GGML_CUDA_FUSE_Q8_1_VERIFY=0`. |
-| `GGML_CUDA_FUSE_NORM3` | on | gemma4's FFN tail (three RMS norms with their MULs and ADDs) as one launch.  The same output.  Stands down with `GGML_CUDA_RMS_NORM_VEC`.  MoE models only (gemma4). |
-| `GGML_CUDA_FUSE_NORM4` | on (RDNA3, RDNA4) | A 1-row NORM3 launch also computes the next layer's input norm and, when its matmul takes them, its Q8_1 rows.  Positive: on every GPU; `0`: off.  MoE models only (gemma4). |
-| `GGML_CUDA_FUSE_NORM_HUB` | on (RDNA3, RDNA4) | gemma4's attention tail (post-attention norm and residual, router norm, the two FFN input norms with their Q8_1 rows) in one launch, after a graph pass moves the FFN norms behind the router.  The same output.  Stands down with `GGML_CUDA_RMS_NORM_VEC`.  MoE models only (gemma4). |
-| `GGML_CUDA_FUSE_Q8_1_VERIFY` | on | Lets the fused matvec arms run for verify batches (2-8 tokens), not only for 1 token: the MUL → Q8_1 arena, the rotation → Q8_1 and FA-output Hadamard folds, the GLU → Q8_1 mark, the Gated DeltaNet verify epilogue.  RDNA4 / RDNA3. |
+| `GGML_CUDA_FUSE_Q8_1_VERIFY` | on | Lets the fused matvec arms run for verify batches (2-8 tokens), not only for 1 token: the MUL → Q8_1 arena, the rotation → Q8_1 and FA-output Hadamard folds, the Gated DeltaNet verify epilogue.  RDNA4. |
 | `GGML_CUDA_FUSE_ROPE_FWHT` | on | Quantized KV cache, no Q / K norm: ROPE and the rotation Hadamard as one launch, with the K (and V) cache writes.  Models without a Q / K norm only (not Qwen3.5 / 3.8).  Acts only with `FRANK_OWN_KVW=0`. |
 | `GGML_CUDA_FUSE_SWIGLU_MMQ` | on | Prefill: a SWIGLU followed by an MMQ matmul (the FFN down projection): MMQ's activation quantize computes silu(gate) × up itself, and the GLU output is not written.  Not for weight-scaled matmuls. |
 | `GGML_CUDA_FUSE_V_FWHT` | on | Quantized KV cache: V's 64-wide Hadamard in front of the K chain is done by the fused K kernel, so V's rotation launch goes away.  The same output.  Acts only with `FRANK_OWN_KVW=0`. |
 | `GGML_CUDA_GDN_CONV_REPLAY` | on | The direct convolution may take the replay form (the CONCAT that builds the window of the speculative rollback replay, used with speculative decoding on qwen35-family models); `0`: the unfused chain there.  Acts only with `FRANK_OWN_GDN=0`; otherwise `FRANK_GDN_CONV_REPLAY` acts instead. |
-| `GGML_CUDA_HC_POST_RMS` | on | DSV4_HC_POST, RMS_NORM and MUL(gamma) as one kernel.  The same output.  Other model architectures only (DeepSeek-V4-style hyper-connections: deepseek4, glm5-next, hy-v4-flash; MoE). |
 | `GGML_CUDA_MMVQ_CONCAT_REORDER` | on | Graph reorder: later matmuls with the same input, weight type and K as a small quantized (non-Q8_0) one move right behind it, so the row concat runs them as one launch (`ssm_beta`, `ssm_alpha`, `attn_gate`).  Node order only: the same output.  RDNA4 / RDNA3; off with `GGML_CUDA_DISABLE_FUSION`. |
 | `GGML_CUDA_QK_DEFER_PLAIN` | on | 1-token graphs, extends `GGML_CUDA_QK_ROTATE`: a plain RMS norm between the V and K projections (gemma4's V norm) moves behind the Q chain so V, K and Q join one row concat.  The same output.  Needs `_QK_ROTATE` and `_ROPE_QK_PAIR_SKIP_PLAIN`.  Other model architectures only (gemma4). |
 | `GGML_CUDA_QK_PAIR_FWHT` | on | Quantized KV cache: the Q chain (norm, rope, rotation) is deferred and runs in one launch with V's rotation, the K chain and the K / V cache writes.  The same output.  Acts only with `FRANK_OWN_KVW=0`. |
@@ -212,8 +199,6 @@ list says so, and turns the own parts off ([SWITCHES.md](SWITCHES.md#turning-eve
 | `GGML_CUDA_ROPE_SET_ROWS_V` | on | F16 / F32 cache: the fused K-row kernel also writes the V row, so the V SET_ROWS launch goes away.  Acts only with `FRANK_OWN_KVW=0`. |
 | `GGML_PAIR_DENSE_OFF` | off | Presence-only.  Turns off the dense MMQ pair fusion: two same-shape prefill matmuls over one input share one activation quantize.  The pairs K1 / M4 take are not pair-fused here anyway. |
 | `GGML_PAIR_OFF` | off | Presence-only.  The same as `GGML_PAIR_DENSE_OFF`. |
-| `LLAMA_FUSED_DSV4_HC_POST` | off (on with a tensor split) | The fused DSV4_HC_POST op instead of the plain chain for the hyper-connection post-combine: the chain is faster on one GPU but wrong under the tensor split.  Other model architectures only (hyper-connection models). |
-| `LLAMA_FUSED_DSV4_HC_PRE` | on | The fused DSV4_HC_PRE op; `0`: unfused.  Other model architectures only (hyper-connection models). |
 
 ## Graphs and scheduling
 
@@ -356,40 +341,18 @@ official llama.cpp's `GGML_CUDA_ALLREDUCE` selects.
 | variable | default | what it does |
 |---|---|---|
 | `GGML_CUDA_AR_PROFILE` | off | Times up to 4096 all-reduce calls and prints `AR-PROFILE:` lines (latency percentiles, sizes, waits) at teardown.  Multi-GPU only. |
-| `GGML_CUDA_ASYNC_INPUT_DEBUG` | off | Prints each async-input origin and the first 16 waits.  Changes nothing computed. |
-| `GGML_CUDA_CACHE_GEOM_DEBUG` | off | No caller in this build. |
 | `GGML_CUDA_CONV_DEBUG` | off | Presence-only.  Logs each time the fused Gated DeltaNet convolution declines because its output overlaps its input or state, and one line at the first direct launch.  For the convolution this repository matches it acts only with `FRANK_OWN_GDN=0` (`FRANK_GDN_CONV_DEBUG=1` logs instead); it still acts on the other convolution fusions. |
-| `GGML_CUDA_FA_STAGE_CHUNK_DEBUG` | off | Presence-only.  Up to 32 lines when `GGML_CUDA_FA_STAGE_CHUNK` chunks (llama-bench shows no log; use `llama-cli -v`). |
 | `GGML_CUDA_FA_STAGE_PROBE` | off | Presence-only.  Why the KV stage did or did not engage: the kernel family and operand shapes per FA dispatch (up to 160 lines), each distinct launch decision (up to 24), and the stage's declines and timing.  Changes no decision.  With a KV window and `LLAMA_KV_STAGE=0`, read at every FA launch. |
-| `GGML_CUDA_FUSE_CPY_BATCH_DEBUG` | off | Presence-only.  A line for every batched copy in every graph evaluation (not throttled). |
-| `GGML_CUDA_FUSE_NORM3_CENSUS` | off | One line per output node NORM3 fuses (log verbosity 4).  MoE models only (gemma4). |
-| `GGML_CUDA_FUSE_NORM4_CENSUS` | off | The same for NORM4.  MoE models only (gemma4). |
-| `GGML_CUDA_FUSE_NORM_HUB_CENSUS` | off | A line for each move of gemma4's FFN-input norms behind the router and, once per tensor, for each NORM_HUB fusion (verbosity 4).  MoE models only (gemma4). |
-| `GGML_CUDA_FUSE_TRACE` | off | Presence-only.  Warns once per key when a Q8_1 MUL fusion is declined for extra readers or a fusion fails the alias check, and on the first 4 GET_ROWS_BATCH launches. |
 | `GGML_CUDA_GCDBG` | off | Presence-only.  Host-side timing of graph compute, ops, fusion, matmul branches and pool allocations, printed at exit as `CUDAGC*` lines; adds timer calls on hot paths. |
-| `GGML_CUDA_GDN_EPI_LOG` | off | Presence-only.  One line the first time each band (decode, verify) of a Gated DeltaNet gate / beta fusion runs. |
 | `GGML_CUDA_GRAPH_TRACE` | off | Presence-only: a warning on every HIP-graph capture.  A non-empty value also prints the counts of direct, replayed and captured graph computes at exit. |
-| `GGML_CUDA_GRID_STALL_PAD_DEBUG` | off | One line per launch that pads or cannot pad, at RB's sites; this repository's launches read `FRANK_GRID_STALL_PAD_DEBUG`. |
-| `GGML_CUDA_HC_POST_RMS_DEBUG` | off | One line per DSV4_HC_POST candidate, fused or declined.  Other model architectures only (hyper-connection models). |
 | `GGML_CUDA_LOW_FREE_MIB` | `512` | Warns once per GPU when an allocation of 16 MiB or more leaves less than this much VRAM (MiB) free; nothing is refused.  `0`: off. |
-| `GGML_CUDA_MMF32_LOG` | off | Prints the first 16 MMF32 plans.  Changes nothing computed. |
 | `GGML_CUDA_NORM_ROWS_DEBUG` | off | A line for each NORM_ROWS candidate, fused or declined with the reason, every graph evaluation. |
-| `GGML_CUDA_OP_TIMING` | off | Presence-only.  Times every node or fused group with HIP events and logs a table per op; turns HIP graphs off and synchronizes after each graph compute, so the run is slower. |
-| `GGML_CUDA_POOL_TRACE` | off | Presence-only.  Backtraces of VMM-pool allocations, printed on an out-of-order free.  Not in a default HIP build (needs `-DGGML_HIP_NO_VMM=OFF`); not on Windows. |
 | `GGML_CUDA_QK_PAIR_CENSUS` | off | A line per Q chain the Q / K pair takes and per folded gemma4 V norm (verbosity 4).  Acts only with `FRANK_OWN_KVW=0`; otherwise `FRANK_KVW_DEBUG` acts instead. |
 | `GGML_CUDA_VMM_REGION_SELFTEST` | off | At the first GPU start, runs the VMM region selftest on that GPU (PASS as a warning, FAIL as an error).  Needs a GPU with VMM. |
 | `GGML_CUDA_WORK_ALLOC_DEBUG` | off | No caller in this build. |
-| `GGML_META_SEG_DRAIN_LOG` | off | One line per drain of `GGML_META_SEG_DRAIN` (with the running count).  Multi-GPU only. |
 | `GGML_META_SS_VERIFY` | off | Presence-only.  On every split-state cache hit, computes the state again and aborts on a mismatch.  Multi-GPU only. |
-| `GGML_STREAMDBG` | off | Presence-only.  Prints the first 24 graph computes (GPU, stream, nodes) and the first 24 2-D async uploads. |
-| `LLAMA_HC_CN_DEBUG` | off | Presence-only.  Every reason the generic fusion check rejects a candidate (any backend, any model); very verbose. |
 | `LLAMA_KV_PARK_DEBUG` | off | Every sequence park, unpark and move, and why one is refused.  Server idle-slot parking (`--kv-unified`). |
-| `LLAMA_KV_REGION_CANARY` | off | Presence-only.  With `LLAMA_KV_REGION_DEBUG` also set: overwrites the bytes a window flip moves to host memory with a pattern, to prove nothing writes there later.  Destroys the KV contents (wrong output).  Windowed KV only. |
-| `LLAMA_KV_REGION_DEBUG` | off | Presence-only.  A line per KV-region growth and a layout dump, plus exhaustive readback and cross-checks in the region (heavy: 22 → 1.3 t/s before they were gated).  Windowed KV only. |
-| `LLAMA_KV_REGION_DUMP` | off | A file path: when a region is freed, every mapped byte is written there at its offset, to compare two runs byte for byte (each freed region overwrites the file). |
 | `LLAMA_KV_REGION_SPILL_SKIP` | none | Region tensor indices (in creation order, comma- or space-separated) that never spill; a bisection tool.  Windowed KV only. |
-| `LLAMA_KV_REGION_TRACE` | off | Presence-only.  Prints every region map, unmap and span operation. |
-| `LLAMA_KV_STAGE_DEBUG` | off | A line per mirror slide and per ring fill, and fill timings.  Windowed KV only. |
 | `LLAMA_KV_STAGE_MIRROR_FAULT` | off | Test hook: every mirror fill is refused, to prove the stage falls back to the in-place read.  Windowed KV only. |
 | `LLAMA_KV_STAGE_NO_SERVE` | off | Test hook: fills run, but FA is never given a slot.  Read at every staged launch.  Windowed KV only. |
 | `LLAMA_KV_STAGE_POISON` | off | Test hook: sets each ring slot to `0xFF` after its fill; the output is wrong wherever the stage is read.  Read at every fill.  Windowed KV only. |
@@ -406,5 +369,5 @@ official llama.cpp's `GGML_CUDA_ALLREDUCE` selects.
 
 ## Test programs
 
-Read only by test programs (`test-backend-ops`, `test-logits-width-probe`): `FA`, `GDN_DBG_DUMP`, `GDN_DBG_SAVE`,
-`GGML_CUDA_GDN_CHUNKED_BF16`, `KV`, `LLAMA_TEST_OP_NMSE`, `LLAMA_TEST_SEED`, `NCMOE`, `NSEQ`, `RS`, `SPLIT`.
+Read only by test programs (`test-backend-ops`, `test-logits-width-probe`): `FA`,
+`GGML_CUDA_GDN_CHUNKED_BF16`, `KV`, `NSEQ`, `RS`, `SPLIT`.

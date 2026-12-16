@@ -1349,10 +1349,10 @@ index 61e93553b..a2223dcb1 100644
      if (ctx == nullptr) {
          return;
 diff --git a/include/llama.h b/include/llama.h
-index dbc21e77e..b3ad1ca08 100644
+index f1081c521..9acb4a415 100644
 --- a/include/llama.h
 +++ b/include/llama.h
-@@ -376,6 +376,8 @@ extern "C" {
+@@ -377,6 +377,8 @@ extern "C" {
          bool no_host;         // bypass host buffer allowing extra buffers to be used
          bool no_alloc;        // only load metadata and simulate memory allocations
          bool load_mtp;        // whether to load MTP layers
@@ -1362,10 +1362,10 @@ index dbc21e77e..b3ad1ca08 100644
  
      struct llama_sampler_seq_config {
 diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
-index 65f9de815..ee808e0a7 100644
+index a3a0c8d78..c9c2383fc 100644
 --- a/src/llama-model-loader.cpp
 +++ b/src/llama-model-loader.cpp
-@@ -599,6 +599,24 @@ namespace GGUFMeta {
+@@ -600,6 +600,24 @@ namespace GGUFMeta {
      template bool llama_model_loader::get_key_or_arr<std::array<float,    512>>(enum llm_kv kid, std::array<float,    512> & result, uint32_t n, bool required);
  
  
@@ -1390,7 +1390,7 @@ index 65f9de815..ee808e0a7 100644
  llama_model_loader::llama_model_loader(
          struct gguf_context * meta,
          llama_model_set_tensor_data_t set_tensor_data,
-@@ -608,6 +626,7 @@ llama_model_loader::llama_model_loader(
+@@ -609,6 +627,7 @@ llama_model_loader::llama_model_loader(
          FILE * file,
          llama_load_mode load_mode,
          bool check_tensors,
@@ -1398,7 +1398,7 @@ index 65f9de815..ee808e0a7 100644
          bool no_alloc,
          bool load_mtp,
          const llama_model_kv_override * param_overrides_p,
-@@ -637,11 +656,14 @@ llama_model_loader::llama_model_loader(
+@@ -638,11 +657,14 @@ llama_model_loader::llama_model_loader(
              /*.ctx      = */ &ctx,
          };
  
@@ -1414,7 +1414,7 @@ index 65f9de815..ee808e0a7 100644
  
          get_key(llm_kv(LLM_KV_GENERAL_ARCHITECTURE), arch_name, false);
          llm_kv = LLM_KV(llm_arch_from_string(arch_name));
-@@ -741,11 +763,14 @@ llama_model_loader::llama_model_loader(
+@@ -742,11 +764,14 @@ llama_model_loader::llama_model_loader(
                  /*.no_alloc = */ true,
                  /*.ctx      = */ &ctx,
              };
@@ -1430,7 +1430,7 @@ index 65f9de815..ee808e0a7 100644
  
              bool allow_override_tensor = false;
              if (idx < n_backbone) {
-@@ -831,11 +856,14 @@ llama_model_loader::llama_model_loader(
+@@ -832,11 +857,14 @@ llama_model_loader::llama_model_loader(
              /*.ctx      = */ &ctx,
          };
  
@@ -1446,7 +1446,7 @@ index 65f9de815..ee808e0a7 100644
  
          // mmap places tensors at their file offsets, so an embedded GGUF must be aligned in the file too
          const size_t tensor_align = ggml_backend_buft_get_alignment(ggml_backend_cpu_buffer_type());
-@@ -862,6 +890,11 @@ llama_model_loader::llama_model_loader(
+@@ -863,6 +891,11 @@ llama_model_loader::llama_model_loader(
              weights_map.emplace(tensor_name, llama_tensor_weight(files.back().get(), 0, metadata, cur));
          }
      } else {
@@ -1471,10 +1471,10 @@ index dbf986cac..29f4d87f0 100644
          bool load_mtp,
          const llama_model_kv_override * param_overrides_p,
 diff --git a/src/llama-model.cpp b/src/llama-model.cpp
-index de6aeac45..3218b5263 100644
+index ed1ff9d92..aef10c00c 100644
 --- a/src/llama-model.cpp
 +++ b/src/llama-model.cpp
-@@ -4302,6 +4302,7 @@ llama_model_params llama_model_default_params() {
+@@ -4306,6 +4306,7 @@ llama_model_params llama_model_default_params() {
          /*.no_host                     =*/ false,
          /*.no_alloc                    =*/ false,
          /*.load_mtp                    =*/ false,
@@ -1483,10 +1483,10 @@ index de6aeac45..3218b5263 100644
  
      return result;
 diff --git a/src/llama-quant.cpp b/src/llama-quant.cpp
-index a93415aab..836adc3f8 100644
+index b338dc32c..7ffb81e48 100644
 --- a/src/llama-quant.cpp
 +++ b/src/llama-quant.cpp
-@@ -3232,7 +3232,7 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
+@@ -3235,7 +3235,7 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
      const llama_model_kv_override * kv_overrides = params->kv_overrides;
      std::vector<std::string> splits = {};
      llama_model_loader ml(/*metadata*/ nullptr, /*set_tensor_data*/ nullptr, /*set_tensor_data_ud*/ nullptr,
@@ -1509,10 +1509,10 @@ index aaf8f135a..270e0b8f3 100644
          ml.lazy.mode = params.lazy_mode;
  
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
-index f017e755a..2bfcab521 100644
+index 57c8ed26e..ec3933fcd 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
-@@ -349,6 +349,7 @@ llama_test_cmd(python3
+@@ -339,6 +339,7 @@ llama_test_cmd(python3
  llama_build_and_test(test-json-schema.cpp  LABEL behavior)
  llama_build_and_test(test-chat-auto-parser.cpp  LABEL behavior  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
  llama_build_and_test(test-chat-template.cpp  LABEL behavior)
@@ -2162,7 +2162,7 @@ index 4e219c90b..7f4852470 100644
              // non-causal models need the whole image in one ubatch
              const int n_ubatch = llama_n_ubatch(lctx);
 diff --git a/tools/mtmd/mtmd-model.cpp b/tools/mtmd/mtmd-model.cpp
-index 8712daca4..944981c98 100644
+index d1594d5cd..13176d8db 100644
 --- a/tools/mtmd/mtmd-model.cpp
 +++ b/tools/mtmd/mtmd-model.cpp
 @@ -47,7 +47,8 @@ struct mtmd_model_loader {
@@ -2184,7 +2184,7 @@ index 8712daca4..944981c98 100644
          if (!ctx_gguf.get()) {
              throw std::runtime_error(mtmd_format("%s: failed to load mmproj model from %s. Does this file exist?\n", __func__, fname));
          }
-@@ -4753,7 +4754,20 @@ mtmd_models mtmd_model_load(const char * fname, const mtmd_model_params & params
+@@ -4922,7 +4923,20 @@ mtmd_models mtmd_model_load(const char * fname, const mtmd_model_params & params
      mtmd_model_loader loader(fname,
          /* skip_tensors */ false,
          params.progress_callback,
@@ -2207,10 +2207,10 @@ index 8712daca4..944981c98 100644
      auto load = [&](mtmd_modality modality) {
          auto model = std::make_unique<mtmd_model>();
 diff --git a/tools/mtmd/mtmd-model.h b/tools/mtmd/mtmd-model.h
-index c23070030..2dfe190f5 100644
+index 93d715a8c..4e8053b02 100644
 --- a/tools/mtmd/mtmd-model.h
 +++ b/tools/mtmd/mtmd-model.h
-@@ -1626,6 +1626,7 @@ struct mtmd_model_params {
+@@ -1696,6 +1696,7 @@ struct mtmd_model_params {
      int32_t image_min_tokens = -1;
      int32_t image_max_tokens = -1;
      bool no_alloc = false; // only create the tensors, do not read their data
@@ -2219,7 +2219,7 @@ index c23070030..2dfe190f5 100644
      void * progress_callback_user_data = nullptr;
  };
 diff --git a/tools/mtmd/mtmd.cpp b/tools/mtmd/mtmd.cpp
-index 60adf1a70..42d008fef 100644
+index f9dbfad28..e563ca2d7 100644
 --- a/tools/mtmd/mtmd.cpp
 +++ b/tools/mtmd/mtmd.cpp
 @@ -606,6 +606,7 @@ mtmd_context_params mtmd_context_params_default() {
@@ -2239,7 +2239,7 @@ index 60adf1a70..42d008fef 100644
          ggml_backend_buffer_type_t buft = device
              ? ggml_backend_dev_buffer_type(device)
 diff --git a/tools/mtmd/mtmd.h b/tools/mtmd/mtmd.h
-index 09cae0ad8..5c68a00bb 100644
+index ff2edf984..81d7e6a6d 100644
 --- a/tools/mtmd/mtmd.h
 +++ b/tools/mtmd/mtmd.h
 @@ -133,6 +133,9 @@ struct mtmd_context_params {
