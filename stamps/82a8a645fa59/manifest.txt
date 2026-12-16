@@ -1,0 +1,34 @@
+# llama-Frankenstein public manifest: commit 82a8a645fa590ca0debd08403b8a4add5ce74c01, tree f2f55d45a2c19b243caaff99bdbda48891ca0f2c, committed 2026-12-16T21:14:32+08:00
+# made 2026-12-16T21:22:07+08:00; sha256 of `git archive --format=tar <commit>` and of each file at the commit
+# entries 31
+3663de85895b21f680c1789950b607c1778295e6936c9e2c8a6c4c99671fb4bd  archive:82a8a645fa590ca0debd08403b8a4add5ce74c01
+7d9f12757be7ef4b7da8cb6d653d167cba60637ae16122f64baf0d95f13098fb  file:.github/workflows/windows-gfx1201.yml
+ec66b7beeae0ddce4acc47cd03dd784283d0f9345ab702321fb86d427cf4fe64  file:BUILD.md
+80c5cf1692e10c3cad483b94779e397c5753e9759effc77a70adfb3927c4220c  file:HISTORY.md
+8b91495807ffa56a883556af87f9a82adf3f09e377231e036a5cf4f55c01ba47  file:LICENSE
+234e46ace75d041803895a4911f678c03d082257095daa3c2b9771675fa7f0ff  file:README.md
+05036bfcaaf62f28848912ac6743c49a3768124305c0337c47cfab9c9133f078  file:STRUCTURE.md
+b3a8819f227f8831601aa3e89967ec01d78dc0b168874d3a1632eceed48245a6  file:SWITCHES-RB.md
+6d5e1cbb5dad227ac52ceb70cfca1bfdbf34f5df2b9ff205a6f74d2319e18605  file:SWITCHES.md
+42b59475e63d61979082c9bc6fea82fcac24d96cacea4b15b7ee4d15f1efbb6f  file:packaging/windows/LICENSES.txt
+e9ef8eabc88ef822ea80437e5ac8548b3304ccd37731fb6c1a3b23ce49a270e6  file:packaging/windows/README.txt
+401d2fb7b441dcb8fd406296c8c49006a5b2848125ca2ace03d1ad5f15d35b07  file:packaging/windows/package.ps1
+0b6012403478c8c11c86d0c27be19c9182d97337fdf251f15df741f8a8d0359c  file:packaging/windows/run-server-sample.ps1
+086270f6202752e7bc4d108a2cf65b88bf16023004a8a7a677a8868a0e11ef4a  file:patches/C0001-4f0-hsa-userptr-v1.patch
+65b63ee0282df096c7920ed02ef38105f4bc4815d9bab3b06803e2e40ff3cb7e  file:patches/C0002-4f0-compute-margin-v1.patch
+72e80058e32013b4cfa38943b3847dd09741db7dd680b70a6f8c4d07680ffdc3  file:patches/C0003-4f0-prefill-duty-v1.patch
+b329ca2e63650b5ae55dc8eced802d2e1dfe9d845d66ce6dcb7fa7625a7c27fe  file:patches/C0004-4f0-empty-continue-v1.patch
+cea04f70b0a0ebf157820d67ce4570214e928bd734ea5a15b9fc63325de820d0  file:patches/FW1-4f0-wmma-v7.patch
+186067728dc48c9a9d1f27cc61ddc1cbd4702f014b4a81c98ef754b9679f52f1  file:patches/G1-4f0-model-scan-v1.patch
+4c63a1a3c86604fe9ae7d80987bc88226942738f322462e779607e4a5344d59b  file:patches/G2-4f0-tool-text-v1.patch
+67b1c562146278ae62defbc61d617048ab6f6750091f9e42c012d2c7e3113cd7  file:patches/G3-4f0-windows-wddm-v1.patch
+e374823ddd7d627ca636ab85358a3275fd5b8030bf2dcee05e999c194c44c21b  file:patches/J1-4f0-attention-v8.1.patch
+8dd4fe522ec1ce52cc6c27a4169df9de250dba0b9ec9ce97828dd795f1191fc8  file:patches/J2-4f0-prefill-v20.patch
+f1ff9915fe8ba29b44405072ce340ff104165884df113430515fd5b2044629a7  file:patches/J3-4f0-decode-v11.patch
+74debe8f427562d89f42d22507a2048739450af6a0eba78c53514cbb839cb536  file:patches/J4-4f0-sampling-v3.patch
+08c51e98954a261a138b96ce3d49d5cb841c0676bcd13a2406b7dc9df73b6317  file:patches/J5-4f0-speculative-v6.patch
+d7ea29cf1508ac1c4d6bfee17abd78ba3e89f847b93cca3ae311c0d05a96f2d5  file:patches/J6-4f0-step-v15.2.patch
+b2fe287ed98052baf1b2b62c255d56edf32cecdb659d504cda75e4731d15c103  file:patches/J7-4f0-state-v6.patch
+9597e4bbf002acd7ce9fb062751b558b3972b26da260c45ab7e006d8cf1946f6  file:patches/rb/LICENSE
+ecb9dc214d0afe3fc57b738d2bae243bdc29340243c9bbc2dad3dcb08aa88a25  file:patches/rb/NOTICE
+4d5e3ebf74f5d97cb0512b75a32746d38ab0e7c8c7f89db592ee9237b0db58a2  file:patches/rb/RB-4f0-dense-v6.patch
