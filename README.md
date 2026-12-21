@@ -1,6 +1,6 @@
 # Llama-Frankenstein
 
-**Latest: 2026121621**
+**Latest: 2026122119**
 
 Patches for official [llama.cpp](https://github.com/ggml-org/llama.cpp) on AMD RDNA4 (gfx1201, Radeon AI PRO R9700),
 **for dense models**.  They sew techniques from published papers, and code from
@@ -16,43 +16,47 @@ trees and where to get each: [BUILD.md](BUILD.md).
 
 | | version |
 |---|---|
-| Llama-Frankenstein (these patches) | `2026121621` |
-| llama.cpp | master `4f0f9685e` (2026-12-15) |
-| llama-cpp-rdna-boosts code (in RB) | `v18-8e821c729-r453`, with `v18-8e821c729-r457`'s fix for issue #418 |
+| Llama-Frankenstein (these patches) | `2026122119` |
+| llama.cpp | master `6a72ead81` (2026-12-20) |
+| llama-cpp-rdna-boosts code (in the J and G patches) | `v18-8e821c729-r453`, with `v18-8e821c729-r457`'s fix for issue #418 |
 | ROCm | 10.0.0 (AMD's TheRock packages; the libraries loaded at run time come from it too) |
 | HIP compiler | the clang ROCm 10.0.0 ships: AMD clang 23.0.0git (ROCm llvm-project `8f497e0992fb`) |
 
 | code from | license | what it gave |
 |---|---|---|
 | [llama.cpp / ggml](https://github.com/ggml-org/llama.cpp) | MIT | the engine; the WMMA tile helpers (`mma.cuh`) of J2's own Gated DeltaNet kernel and own f16 GEMM; the K-quant and IQ4_XS block dot products (`vecdotq.cuh`) J3's mmvk calls; the fusion matchers of `fusion.cu` J6 dispatches through |
-| [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) | MIT | RB: the rdna-boosts code these patches keep, carried in [`patches/rb/`](patches/rb) with its license and a notice, every hand-written file it adds or changes headed with its origin; in the groups, its decode-attention band, KQ block table and the table's reuse across layers (J1), the GLU in place (J2), grid-stall padding (J3), graphs of up to 16 tokens (J6), and the behaviour J1-J3's own rewrites of its kernels reproduce |
+| [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) | MIT | RB: the rdna-boosts code these patches keep, inside the J and G patches (each part in the group it belongs to), with its license and a notice in [`third_party/rdna-boosts/`](third_party/rdna-boosts), every hand-written file it adds or changes headed with its origin; in the groups, its decode-attention band, KQ block table and the table's reuse across layers (J1), the GLU in place (J2), grid-stall padding (J3), graphs of up to 16 tokens (J6), and the behaviour J1-J3's own rewrites of its kernels reproduce |
 | [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma) | MIT | FW1's fp8 GEMM kernels for K1 and M4: the GEMM, the SwiGLU GEMM and the split-K GEMM (code objects made from that repository and embedded at build time) |
 
 The papers each part follows, and thanks: [STRUCTURE.md](STRUCTURE.md).  Patches only; MIT.  Written with Claude (AI).
 
 ## Structure
 
-RB is the base the groups build on: the rdna-boosts code these patches keep.  The seven J groups follow the order of
-inference, one patch each.  FW1, a separate group, puts K1's and M4's GEMMs on kernels from
-[frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma).  C0001-C0004 are small changes to defaults and to one
-server check; G1-G3 are parts outside the inference steps (model loading, the server's text handling, Windows memory).
-The order: RB, J1, J2, J3, J4, J5, J6, J7, FW1, C0001, C0002, C0003, C0004, G1, G2, G3.
+The seven J groups follow the order of inference, one patch each.  FW1, a separate group, puts K1's and M4's GEMMs on
+kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma).  C0001, C0002, C0004, C0006 and C0007
+are small changes to defaults and to two checks of code that is not ours; G1-G6 are parts outside the inference steps
+(model loading, the server's text handling, Windows memory, several GPUs, the server's scheduling, the KV window).  The
+rdna-boosts code these patches keep (RB) is inside them, each part in the group it belongs to; the table says what each
+group took from it.  The order: J1, J2, J3, J4, J5, J6, J7, FW1, C0001, C0002, C0004, C0006, C0007, G1, G2, G3, G4, G5,
+G6.
 
 | group | part of the engine | what changes | type |
 |---|---|---|---|
-| RB | the RDNA4 base | rdna-boosts r453 for dense models on RDNA4 (with r457's fix for its issue #418), as our own code: its attention kernels (the decode / verify band, the tile and WMMA paths), Gated DeltaNet kernels, quantized matvec and matmul kernels, fusions, graph and scheduling changes, the DFlash2 and MTP drafters and its server changes.  What it wrote only for MoE models, for Qwen4's experimental layers, for RDNA2 / RDNA3 or as work in progress is left out: official llama.cpp's code stays there | speed, memory |
-| J1 | attention | the full-attention layers' KV cache and every kernel that reads it: fp8 prefill attention, a `q8_0r` cache with a batch-invariant decode / verify kernel (for the layers it takes; a draft's verification of up to 31 rows included), 9-16 row verification through the decode kernel, the KV store fused with the norm and RoPE in our own kernel, fully masked KV groups skipped in the band, the band for head 128 | speed/lossy, speed/diff, speed |
-| J2 | prefill | large-batch matmuls in fp8 (K1 and M4; K-quant, MXFP4 and NVFP4 weights), our own Gated DeltaNet prefill (dispatch, convolution and chunked kernel), the logits a prompt ends with from a decode-sized batch, TQ1_0 / TQ2_0 weights on the GPU, the GLU in place; opt-in: an own WMMA f16 GEMM and an f16 batch for a long prompt's last tokens (both on with `FRANK_KQ_BLAS=fp8b`), the output projections in f16; one hipBLASLt handle per GPU, so a model split across two gfx1201 GPUs runs | speed/lossy, memory, speed, fix |
-| J3 | decode / verify | 1-16 token matmuls (mmvk, Q8_0 too); our own fused small kernels (the Q8_1 activation cache, RMS norm and gated activations straight to Q8_1); Gated DeltaNet draft verification with two state planes instead of one per draft token, its convolution state stored in one kernel; fused decode ops; the draft model's output layer scored from an int2 copy, its best candidates recomputed exactly; rollback fixes for recurrent cells that move | speed/diff, memory, speed, fix |
-| J4 | sampling | an end of turn sampled inside the reasoning becomes the reasoning's end tag; an exact top-k fast path; a backend sampler reserves its buffers once per width | guard, speed |
-| J5 | speculative decoding | the draft width from the acceptance, drafts of one length for slots verifying together, n-gram drafts from the prompt, an opt-in lenience for sampled drafts; an MTP draft reads the target's hidden rows on the device; the target's speculative checkpoint kept on the device; a DFlash draft whose every layer has a sliding window reads only the prompt's tail | speed, speed/trade-off, sampling, memory |
-| J6 | step issue | the speculative loop on the GPU, with a DFlash2 draft model: sampling, draft acceptance and the next step's input on the device, two sequences in one step, each step checked by the host; the cells it writes keep their M-RoPE positions, so the next prompt keeps the derived mask; graphs replayed up to 16 tokens; fusions dispatched through official llama.cpp's `fusion.cu`; a large host input copied before the step that reads it | speed, guard, fix |
-| J7 | state between requests | prompt cache and context checkpoints in pinned memory, saved in the background, cut on the batch grid; new prompt-cache buffers of 64 MiB or more on huge pages | speed |
-| FW1 | prefill (K1's and M4's GEMMs) | K1's and M4's fp8 GEMMs on frankenstein-wmma's kernels, all of them (hipBLASLt is not asked), their operands written in the WMMA fragment layout (no LDS in the main loop); where hipBLASLt would split K, its split-K kernel does the same split in one launch; a SwiGLU's gate and up matmuls and the GLU as one GEMM.  Bit-identical to hipBLASLt; on by default with one gfx1201 | speed |
-| C0001-C0004 | defaults and one server check | C0001 sets ROCm's `HSA_USERPTR_FOR_PAGED_MEM=0` by default on Linux; C0002 the HIP compute-buffer margin to 5 % (RB's default: 10 %); C0003 llama-server's prefill duty to off (RB's default: 16, which lets a decoding slot slow a long prefill); C0004 rejects a request to continue an empty final assistant message (400).  `FRANK_ALL=0` keeps RB's behaviour | speed, memory, guard |
+| J1 | attention | the full-attention layers' KV cache and every kernel that reads it: fp8 prefill attention, a `q8_0r` cache with a batch-invariant decode / verify kernel (for the layers it takes; a draft's verification of up to 31 rows included), 9-16 row verification through the decode kernel, the KV store fused with the norm and RoPE in our own kernel, fully masked KV groups skipped in the band, the band for head 128; from rdna-boosts: the flash-attention kernels (the decode / verify band, the tile and WMMA paths, in our own files) and the KQ mask derived on the device | speed/lossy, speed/diff, speed |
+| J2 | prefill | large-batch matmuls in fp8 (K1 and M4; K-quant, MXFP4 and NVFP4 weights), our own Gated DeltaNet prefill (dispatch, convolution and chunked kernel), the logits a prompt ends with from a decode-sized batch, TQ1_0 / TQ2_0 weights on the GPU, the GLU in place; opt-in: an own WMMA f16 GEMM and an f16 batch for a long prompt's last tokens (both on with `FRANK_KQ_BLAS=fp8b`), the output projections in f16; one hipBLASLt handle per GPU, so a model split across two gfx1201 GPUs runs; from rdna-boosts: its MMQ, f32 and WMMA matmul kernels and Gated DeltaNet kernels | speed/lossy, memory, speed, fix |
+| J3 | decode / verify | 1-16 token matmuls (mmvk, Q8_0 too); our own fused small kernels (the Q8_1 activation cache, RMS norm and gated activations straight to Q8_1); Gated DeltaNet draft verification with two state planes instead of one per draft token, its convolution state stored in one kernel; fused decode ops; the draft model's output layer scored from an int2 copy, its best candidates recomputed exactly; rollback fixes for recurrent cells that move; from rdna-boosts: its quantized matvec kernels (MMVQ with the RDNA4 k-split, MMVF) | speed/diff, memory, speed, fix |
+| J4 | sampling | an end of turn sampled inside the reasoning becomes the reasoning's end tag; an exact top-k fast path; a backend sampler reserves its buffers once per width; from rdna-boosts: the penalties' read API | guard, speed |
+| J5 | speculative decoding | the draft width from the acceptance, drafts of one length for slots verifying together, n-gram drafts from the prompt, an opt-in lenience for sampled drafts; an MTP draft reads the target's hidden rows on the device; the target's speculative checkpoint kept on the device; a DFlash draft whose every layer has a sliding window reads only the prompt's tail; from rdna-boosts: the draft's reserve width, KV alignment and preload | speed, speed/trade-off, sampling, memory |
+| J6 | step issue | the speculative loop on the GPU, with a DFlash2 draft model: sampling, draft acceptance and the next step's input on the device, two sequences in one step, each step checked by the host; the cells it writes keep their M-RoPE positions, so the next prompt keeps the derived mask; graphs replayed up to 16 tokens; fusions dispatched through official llama.cpp's `fusion.cu`; a large host input copied before the step that reads it; from rdna-boosts: its fusions, graph keys and scheduling, and the backend's device allocation | speed, guard, fix |
+| J7 | state between requests | prompt cache and context checkpoints in pinned memory, saved in the background, cut on the batch grid; new prompt-cache buffers of 64 MiB or more on huge pages; from rdna-boosts: batched pinned state copies, KV parking and idle slots kept, checkpoint and prompt-cache buffer reuse | speed |
+| FW1 | prefill (K1's and M4's GEMMs) | K1's and M4's fp8 GEMMs on frankenstein-wmma's kernels, all of them (hipBLASLt is not asked), their operands written in the WMMA fragment layout (no LDS in the main loop); where hipBLASLt would split K, its split-K kernel does the same split in one launch; a SwiGLU's gate and up matmuls and the GLU as one GEMM.  Bit-identical to hipBLASLt; on by default with one gfx1201, and with `FRANK_KQ_BLAS_EXT_FRAG=1` on several | speed |
+| C0001-C0007 | defaults and two checks | C0001 sets ROCm's `HSA_USERPTR_FOR_PAGED_MEM=0` by default on Linux; C0002 the HIP compute-buffer margin to 5 % (rdna-boosts' default: 10 %); C0004 rejects a request to continue an empty final assistant message (400); C0006 has official llama.cpp's memory-range check of a fusion window also check a leaf in the compute buffer; C0007 turns official llama.cpp's convert scratch (#34122) off by default.  `FRANK_ALL=0` keeps the behaviour of the code they change | speed, memory, guard, fix |
 | G1 | model loading | the model scan: data in a GGUF file that no loader reads, and a chat template that injects commands, stop the load (on by default; `--no-model-scan`, `--no-chat-template-scan`) | guard |
 | G2 | server text | special-token strings in tool results, tool-call arguments and assistant text stay text | guard |
-| G3 | Windows memory | the free VRAM from WDDM, the available RAM, and the working set released after the weights are uploaded | memory |
+| G3 | Windows memory | the free VRAM from WDDM (rdna-boosts'), the available RAM, and the working set released after the weights are uploaded | memory |
+| G4 | several GPUs | rdna-boosts' all-reduce for a tensor split (internal pipeline, copy engine, RCCL only where the copy engine cannot be set up) and the meta backend's split plans | speed |
+| G5 | server scheduling | rdna-boosts' max-min fair share of the prompt window between prefilling slots; its KV admission and full stop, which run only with `--no-kv-unified-preempt` (official llama.cpp's preemption handles a full cache by default) | speed, guard |
+| G6 | KV window | rdna-boosts' KV window: a VMM region and KV cells spilled to host memory, its H2D bandwidth calibration and `--fit`'s staging estimate | memory |
 
 What each group contains, its switches, sources and references, and the lossy parts with their KLD:
 [STRUCTURE.md](STRUCTURE.md).
@@ -81,6 +85,7 @@ seeing one of the machine's two R9700 cards.
 | 2026&#8209;12&#8209;15 | [Official llama.cpp as the base, dense models only](HISTORY.md#2026-12-15-official-llamacpp-as-the-base-dense-models-only), version `2026121517`: RB carries the rdna-boosts code the groups need; X2 and C0005 removed; G1-G3 new; Performance measured again |
 | 2026&#8209;12&#8209;15 | [T0139J2: K1 and M4 on several GPUs](HISTORY.md#2026-12-15-t0139j2-k1-and-m4-on-several-gpus), version `2026121521`: one hipBLASLt handle per GPU, so a model split across two gfx1201 GPUs no longer stops on the second one; a seventeenth patch file after G3 |
 | 2026&#8209;12&#8209;16 | [Official llama.cpp 4f0f9685e, RB smaller](HISTORY.md#2026-12-16-official-llamacpp-4f0f9685e-rb-smaller), version `2026121621`: the base follows official llama.cpp to `4f0f9685e`; RB v6 gives back to official llama.cpp what our builds do not use and drops a fusion that measured even; T0139J2 merged into J2 (v20) and FW1 (v7); sixteen patch files again |
+| 2026&#8209;12&#8209;21 | [Official llama.cpp 6a72ead81, RB inside the groups](HISTORY.md#2026-12-21-official-llamacpp-6a72ead81-rb-inside-the-groups), version `2026122119`: the base follows official llama.cpp to `6a72ead81`; RB gives back more to official llama.cpp and is split into the groups (no RB patch file any more; G4-G6 new); a full KV cache is handled by official llama.cpp's preemption; nineteen patch files |
 
 The version is the date and hour (24-hour, UTC+8) of the commit that last changed the patches or the build guide, with
 `.2` and so on for another such release in the same hour; an update of the other documents keeps it.  Every update in
@@ -96,8 +101,8 @@ here.
 
 | what | pinned at |
 |---|---|
-| llama.cpp | commit `4f0f9685efef71ecace00fe02c0827ba6c71fe2a` (master, 2026-12-15); the same commit is the tag `pin/llama.cpp-4f0f9685e` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), kept in case the original goes away |
-| this repository | the sixteen patch files in [`patches/`](patches), all of them, in the order RB, J1 to J7, FW1, C0001 to C0004, G1 to G3 (RB in [`patches/rb/`](patches/rb), with rdna-boosts' license and a notice) |
+| llama.cpp | commit `6a72ead8115d17ffe8d37bd32d49cd1135548f96` (master, 2026-12-20); the same commit is the tag `pin/llama.cpp-6a72ead81` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), kept in case the original goes away |
+| this repository | the nineteen patch files in [`patches/`](patches), all of them, in the order J1 to J7, FW1, the C patches, G1 to G6 (rdna-boosts' license and notice in [`third_party/rdna-boosts/`](third_party/rdna-boosts)) |
 | frankenstein-wmma | commit `409c9fe40b240a621de3d422920b9f4710851067`: the code objects `frank_v2.co`, `frank_v2_glu.co` and `frank_v2_gsu.co`, embedded with `GGML_HIP_FRANK_WMMA_DIR` |
 | ROCm | 10.0.0 with hipBLASLt, the HIP code compiled for gfx1201 |
 
@@ -160,7 +165,7 @@ reference of the KLD figures ([STRUCTURE.md](STRUCTURE.md#lossy-parts), [HISTORY
   one GPU: if HIP also sees a CPU's integrated GPU (`found 2 ROCm devices`), hide it with `HIP_VISIBLE_DEVICES`.
 - Several GPUs: K1 and M4 keep one hipBLASLt handle per GPU (J2 from v20, before that T0139J2), so a model split across two gfx1201 GPUs runs
   (checked on two R9700s: the server loads, K1 warms up on both and answers).  With more than one GPU, FW1, J3's int2 draft
-  head and J6's loop are off by default, and RB pads the prefill's KV length to a multiple of 8192
+  head and J6's loop are off by default, and G4 (rdna-boosts' code) pads the prefill's KV length to a multiple of 8192
   (`LLAMA_KV_N_PAD_PREFILL`), which changes how the attention is split: the tokens can then differ from one GPU's where
   the top two are nearly tied.  With `LLAMA_KV_N_PAD_PREFILL=0`, two GPUs gave the same tokens and log-probabilities as
   one.  To keep the program on one GPU, show it one (`HIP_VISIBLE_DEVICES`, or `ROCR_VISIBLE_DEVICES` with the GPU's

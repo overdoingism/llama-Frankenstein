@@ -51,6 +51,6 @@ Compare the SHA-256 of the zip with the .sha256 file (PowerShell: Get-FileHash <
 gh attestation verify <zip> --repo overdoingism/llama-Frankenstein (it was built by the repository's GitHub Actions
 workflow from the public sources).
 
-Licenses: LICENSES.txt (llama.cpp, the rdna-boosts code in the RB patches, frankenstein-wmma, this repository: MIT; the ROCm components: MIT, BSD,
+Licenses: LICENSES.txt (llama.cpp, the rdna-boosts code in the J and G patches, frankenstein-wmma, this repository: MIT; the ROCm components: MIT, BSD,
 Apache 2.0 with LLVM exceptions).  No warranty.  Written with Claude (AI).
 

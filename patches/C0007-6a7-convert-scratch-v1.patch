@@ -1,0 +1,18 @@
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 430707355..73fc9400a 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -2791,7 +2791,12 @@ static int ggml_cuda_convert_chain_end(const ggml_cgraph * cgraph, int j) {
+ void ggml_cuda_convert_add_scratch(ggml_cgraph * cgraph, ggml_backend_graph_optimize_params * params) {
+     static const bool enabled = [] {
+         const char * env = getenv("GGML_CUDA_CONVERT_SCRATCH");
+-        return env == nullptr || atoi(env) != 0;
++        if (env == nullptr) {
++            // (C0007) default off here: the RMS_NORM -> MUL -> q8_1 rows are this tree's (norm.cu, q8-fuse.cu); FRANK_ALL=0: on
++            const char * a = getenv("FRANK_ALL");
++            return a != nullptr && a[0] == '0' && a[1] == '\0';
++        }
++        return atoi(env) != 0;
+     }();
+ 
+     // producers: the MUL of a fused RMS_NORM -> MUL, it writes q8_1 rows for MMVQ

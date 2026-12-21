@@ -1,5 +1,5 @@
-# Windows build for gfx1201 (Radeon AI PRO R9700 / RX 9070 series): official llama.cpp + this repository's patches (RB
-# carries the llama-cpp-rdna-boosts code they keep), built with the ROCm 10.0.0 SDK for Windows (TheRock), packaged with the
+# Windows build for gfx1201 (Radeon AI PRO R9700 / RX 9070 series): official llama.cpp + this repository's patches (the
+# llama-cpp-rdna-boosts code they keep is inside them), built with the ROCm 10.0.0 SDK for Windows (TheRock), packaged with the
 # ROCm runtime DLLs, the hipBLASLt kernels for gfx1201 and the licenses; a SHA-256 file and a build provenance attestation
 # (`gh attestation verify <zip> --repo overdoingism/llama-Frankenstein`) go with it.  No GPU is needed to build.  Not run
 # for any release here, and not checked on Windows from version 2026121517 on.  Written with Claude (AI).
@@ -16,8 +16,8 @@ permissions:
   attestations: write
 
 env:
-  LLAMA_COMMIT: 4f0f9685efef71ecace00fe02c0827ba6c71fe2a   # official llama.cpp, the base of the patches (BUILD.md)
-  PKG_TAG: llama.cpp-4f0f9685e
+  LLAMA_COMMIT: 6a72ead8115d17ffe8d37bd32d49cd1135548f96   # official llama.cpp, the base of the patches (BUILD.md)
+  PKG_TAG: llama.cpp-6a72ead81
   FW_COMMIT: 409c9fe40b240a621de3d422920b9f4710851067   # frankenstein-wmma: FW1's code objects
   FW_SHA256_V2: af5de0cb175c106736e34eee2814d4647dfac098de0ec2a0bbbd0ba63e5b157d
   FW_SHA256_V2_GLU: e87ee543816ce2d1b12a968ff7976f8589feb3fa9decac9d8329778e02b29a91
@@ -47,11 +47,12 @@ jobs:
           git clone --filter=blob:none https://github.com/ggml-org/llama.cpp llama.cpp
           git -C llama.cpp checkout --quiet --detach "$LLAMA_COMMIT"
           cd llama.cpp
-          # RB first (the rdna-boosts code the groups build on), then J1-J7, FW1, C0001-C0004, G1-G3
-          for f in rb/RB-4f0-dense-v6 J1-4f0-attention-v8.1 J2-4f0-prefill-v20 J3-4f0-decode-v11 J4-4f0-sampling-v3 \
-                   J5-4f0-speculative-v6 J6-4f0-step-v15.2 J7-4f0-state-v6 FW1-4f0-wmma-v7 \
-                   C0001-4f0-hsa-userptr-v1 C0002-4f0-compute-margin-v1 C0003-4f0-prefill-duty-v1 \
-                   C0004-4f0-empty-continue-v1 G1-4f0-model-scan-v1 G2-4f0-tool-text-v1 G3-4f0-windows-wddm-v1; do
+          # J1-J7, FW1, the C patches, G1-G6 (the rdna-boosts code the groups build on is inside them)
+          for f in J1-6a7-attention-v13 J2-6a7-prefill-v23 J3-6a7-decode-v17 J4-6a7-sampling-v4 \
+                   J5-6a7-speculative-v8 J6-6a7-step-v19 J7-6a7-state-v8 FW1-6a7-wmma-v8.1 \
+                   C0001-6a7-hsa-userptr-v1 C0002-6a7-compute-margin-v1 C0004-6a7-empty-continue-v1 \
+                   C0006-6a7-fusion-leaf-v1 C0007-6a7-convert-scratch-v1 G1-6a7-model-scan-v1 G2-6a7-tool-text-v1 \
+                   G3-6a7-windows-wddm-v2 G4-6a7-multi-gpu-v1 G5-6a7-server-scheduling-v1 G6-6a7-kv-window-v1; do
             echo "applying $f.patch"
             git apply --check "../overdoing/patches/$f.patch"
             git apply "../overdoing/patches/$f.patch"

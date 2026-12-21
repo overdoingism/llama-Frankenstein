@@ -8,18 +8,18 @@ to repeat the build on either system.
 ## The result
 
 A HIP build of llama.cpp for gfx1201 whose source tree is official llama.cpp at the pinned commit with this repository's
-sixteen patch files applied, built with three GEMM kernels from
+nineteen patch files applied, built with three GEMM kernels from
 [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma) embedded.  Nothing else is fetched: the code these
-patches take from [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) is in the RB patches
-([`patches/rb/`](patches/rb), MIT, with its license and a notice).  `llama-server` is all the measurements need
+patches take from [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) is in the J and G patches
+(MIT; its license and a notice in [`third_party/rdna-boosts/`](third_party/rdna-boosts)).  `llama-server` is all the measurements need
 (`llama-bench` for speed alone).
 
 ## Pinned versions
 
 | what | version |
 |---|---|
-| llama.cpp | commit `4f0f9685efef71ecace00fe02c0827ba6c71fe2a` (master, 2026-12-15; it carries no build tag).  If the commit is gone: the tag `pin/llama.cpp-4f0f9685e` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), the same commit |
-| this repository | all sixteen patch files, in this order: `rb/RB-*`, `J1-*` to `J7-*`, `FW1-*`, `C0001-*` to `C0004-*`, `G1-*`, `G2-*`, `G3-*` |
+| llama.cpp | commit `6a72ead8115d17ffe8d37bd32d49cd1135548f96` (master, 2026-12-20; it carries no build tag).  If the commit is gone: the tag `pin/llama.cpp-6a72ead81` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), the same commit |
+| this repository | all nineteen patch files, in this order: `J1-*` to `J7-*`, `FW1-*`, the `C*` patches, `G1-*` to `G6-*` |
 | frankenstein-wmma | commit `409c9fe40b240a621de3d422920b9f4710851067` of [overdoingism/frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma): its code objects `frank_v2.co`, `frank_v2_glu.co` and `frank_v2_gsu.co`, assembled with the ROCm below ([checkpoints](#checkpoints) for their SHA-256) |
 | ROCm | 10.0.0 with hipBLASLt.  Linux: AMD's TheRock Python packages `rocm[libraries,devel,device-gfx1201]==10.0.0`, whose `_rocm_sdk_devel` folder is the ROCm root.  Windows: TheRock's `therock-dist-windows-gfx120X-all-10.0.0` (URL and SHA-256 in the [CI workflow](.github/workflows/windows-gfx1201.yml)).  HIP compiler: that release's clang (`AMD clang version 23.0.0git`, llvm-project `8f497e0992fb`) |
 | compilers, build tools | Linux: GCC 13.3 for C / C++, CMake 3.28, make.  Windows: the SDK's clang for C, C++ and HIP, Visual Studio 2022 (not 2026) for the libraries and tools, CMake 4.3, Ninja, Git for Windows |
@@ -28,10 +28,10 @@ patches take from [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-r
 ## Method
 
 1. A clean llama.cpp checkout at the pinned commit.
-2. This repository's sixteen patch files with `git apply`, in the order RB, J1, J2, J3, J4, J5, J6, J7, FW1, C0001,
-   C0002, C0003, C0004, G1, G2, G3, each checked with `git apply --check` right before it is applied: each patch builds
-   on the ones before it, so checking them all up front fails.  RB goes first (the RDNA4 base the groups build on).
-   They are plain diffs; nothing is committed.
+2. This repository's nineteen patch files with `git apply`, in the order J1, J2, J3, J4, J5, J6, J7, FW1, C0001,
+   C0002, C0004, C0006, C0007, G1, G2, G3, G4, G5, G6, each checked with `git apply --check` right before it is applied:
+   each patch builds on the ones before it, so checking them all up front fails.  They are plain diffs; nothing is
+   committed.
 3. frankenstein-wmma's three code objects, made from its pinned commit with the same ROCm's clang
    ([below](#frankenstein-wmma-code-objects)).
 4. A HIP build for gfx1201 with the ROCm 10.0.0 compiler and libraries, configured after step 2, with
@@ -51,18 +51,19 @@ patches take from [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-r
   silently when nothing says otherwise.
 - **The measured configuration is the default one.**  Set the build options below and leave everything else at the
   llama.cpp defaults.  The switches are environment variables read when the server starts, not build options.
-- **Configure after applying.**  The patches add source files, which the build lists only when it is configured.
+- **Configure after applying.**  The patches add source files (among them the flash-attention kernels `fattn-own-*`,
+  `fattn-frank.*` and their instances in `ggml/src/ggml-cuda/fattn-own-instances/`), which the build lists only when it
+  is configured.
 
 ## Checkpoints
 
 | after | command | tree |
 |---|---|---|
-| the llama.cpp checkout | `git rev-parse HEAD^{tree}` | `c9162cdad859fb7007dcf69fc8539b2c5368bcd1` |
-| RB | `git add -A`, then `git write-tree` | `ce64f7f8900b13c8a1d7b8938fe76035319e2b94` |
-| J1 to J7 | `git add -A`, then `git write-tree` | `0cb7468f2755372cc8d7178b1a77b55d71ece555` |
-| FW1 | `git add -A`, then `git write-tree` | `cef8ada2b0145be575ed3403260065e5f94331c1` |
-| C0001 to C0004 | `git add -A`, then `git write-tree` | `8d4f6a9db5a4696a016028b617aae665aec148d4` |
-| G1 to G3 (all sixteen files) | `git add -A`, then `git write-tree` | `485923bb1a037996d4109bdaaf6884dcffa4ffb7` |
+| the llama.cpp checkout | `git rev-parse HEAD^{tree}` | `ad1374cb99ebff22069537737abc469c39f47fc1` |
+| J1 to J7 | `git add -A`, then `git write-tree` | `f6641b3e4deae1618099cea1a8a6136986ee51da` |
+| FW1 | `git add -A`, then `git write-tree` | `5f8b9d87e94e0e4af47fc9d7c1ac8bdddd500938` |
+| C0001 to C0007 | `git add -A`, then `git write-tree` | `3b1c0d317cdbac218f57aad6f01a76db222b7046` |
+| G1 to G6 (all nineteen files) | `git add -A`, then `git write-tree` | `42e8b66354b45820776c5893c0f1cf66948718cc` |
 | frankenstein-wmma's code objects | `sha256sum` | `frank_v2.co` `af5de0cb175c106736e34eee2814d4647dfac098de0ec2a0bbbd0ba63e5b157d`, `frank_v2_glu.co` `e87ee543816ce2d1b12a968ff7976f8589feb3fa9decac9d8329778e02b29a91`, `frank_v2_gsu.co` `eba3bdfddac058fb63ffdf4ce4618d80e3857f1cdbee18fe723ea8f23feef093` |
 
 `git apply` leaves the new files untracked, so the checks after it stage everything first (that changes no file).  A
@@ -103,10 +104,11 @@ code objects are the same bytes on every machine with this ROCm.  Then configure
 | `GGML_HIP_NO_VMM` | `ON` (the default) | with `OFF` a long context overflows into shared GPU memory on Windows and prefill drops to about a quarter |
 | `FRANK_HIPBLASLT` | `ON` (the default) | links hipBLASLt for the fp8 prefill matmuls (J2's K1 and M4).  The configure log must say `FRANK_HIPBLASLT: hipBLASLt found, FRANK_KQ_BLAS available`; `not found, FRANK_KQ_BLAS compiled out` means the build lacks them |
 | `GGML_HIP_FRANK_WMMA_DIR` | the folder holding `frank_v2.co`, `frank_v2_glu.co` and `frank_v2_gsu.co` (step 3) | embeds FW1's GEMM kernels into `ggml-hip`.  The configure log must say `GGML_HIP_FRANK_WMMA_DIR: K1's frankenstein-wmma kernels embedded from ...` and `GGML_HIP_FRANK_WMMA_DIR: the split-K kernel frank_v2_gsu.co embedded too` (without `frank_v2_gsu.co` in the folder the GEMMs hipBLASLt would split stay on hipBLASLt, the same output); without the option FW1's code is built but has no kernels, and K1's GEMMs all stay on hipBLASLt (the same output, prefill 2.5-2.8 % slower).  Read when configuring: configure again after changing the files |
+| `FRANK_FA_TYPES` | `f16;q4_0;q5_1;q8_0;bf16;iq4_nl` (the default) | the K / V cache types this repository's flash-attention kernels (`fattn-own-*`) compile instances for, read by `ggml/src/ggml-cuda/fattn-own.cmake`; `f16` is always built.  A type left out, a mixed K / V pair and an f8_e4m3 cache run on the f16 instances with K and V converted to f16 (slower; the log names the type to add).  The configure log says `FlashAttention (fattn-own) K/V types: ...`.  Official llama.cpp's `GGML_CUDA_FA_QUANTS` sets only the official kernels' list |
 | `CMAKE_HIP_COMPILER` | ROCm 10.0.0's `lib/llvm/bin/clang` (`clang.exe` on Windows) | otherwise CMake may find another ROCm's compiler |
 | `CMAKE_PREFIX_PATH` | the ROCm root | the HIP, hipBLAS and hipBLASLt CMake packages of the same ROCm |
 | `CMAKE_C_COMPILER`, `CMAKE_CXX_COMPILER` | Windows only: the SDK's `clang.exe`, `clang++.exe` | the MSVC ABI build the SDK expects |
-| `GGML_HIP_RCCL` | Linux: either (we built with `1`); Windows: leave it out | it matters only with several GPUs, and the Windows SDK may not have RCCL (configure then fails) |
+| `GGML_HIP_RCCL` | Linux: either (we built with `1`); Windows: leave it out | it matters only with several GPUs and `-sm tensor`, and there only for `GGML_CUDA_ALLREDUCE=hybrid` or `nccl`, or when the copy engine cannot be set up ([SWITCHES-RB.md](SWITCHES-RB.md#multi-gpu)); the Windows SDK may not have RCCL (configure then fails) |
 | `LLAMA_USE_PREBUILT_UI` | `OFF` (we built with it; optional) | otherwise configure tries to download the web UI |
 
 The CI workflow adds `GGML_BACKEND_DL`, `GGML_NATIVE=OFF` and a C flag for a portable package; a local build does not need
@@ -116,22 +118,23 @@ them.
 
 All systems:
 
-- Check out the commit, not a branch: `git checkout --detach 4f0f9685efef71ecace00fe02c0827ba6c71fe2a`, then compare
+- Check out the commit, not a branch: `git checkout --detach 6a72ead8115d17ffe8d37bd32d49cd1135548f96`, then compare
   `git rev-parse HEAD^{tree}` with the first checkpoint.
-- `git apply` warns about a new blank line at the end of six files: four in RB (`common/speculative.cpp`,
-  `ggml/src/ggml-cuda/mmvf.cu`, `ggml/src/ggml-cuda/norm.cuh`, `src/llama-context-mask.cpp`), one in J2
-  (`ggml/src/ggml-cuda/lf-kq-blas.cuh`) and one in J6 (`ggml/src/ggml-cuda/spec-step.cu`).  Harmless: the patches are
+- `git apply` warns about a new blank line at the end of seven files: two in J2 (`ggml/src/ggml-cuda/gated_delta_net.cuh`,
+  `ggml/src/ggml-cuda/lf-kq-blas.cuh`), two in J3 (`ggml/src/ggml-cuda/mmvf.cu`, `ggml/src/ggml-cuda/mmvq.cu`) and three
+  in J6 (`ggml/src/ggml-cuda/norm.cuh`, `ggml/src/ggml-cuda/spec-step.cu`, `src/llama-context-mask.cpp`).  Harmless: the patches are
   applied as they are, and the tree checks include those lines.  When a script applies them, do not pipe `git apply`'s
   output into something that stops reading early (`| head`): the broken pipe ends `git apply` before it writes the files.
-- RB is large (about 4.9 MB, some 1,300 files): it is the whole of the rdna-boosts code these patches keep, as one
-  patch.
+- The patches are large (4.6 MB together, 406 files; J1 alone about 1.1 MB): the rdna-boosts code these patches keep is
+  inside them, each part in the group it belongs to.
 - Configure logs `UI: no assets available - building without an embedded UI` with `LLAMA_USE_PREBUILT_UI=OFF`, and may
   log `UI: download dist.tar.gz... failed` without it.  Harmless: the build works offline, and `llama-server
   --no-webui` does not need the web UI.
 - llama.cpp uses `ccache` by itself when it is installed (`GGML_CCACHE=OFF` turns that off); harmless.
 - The HIP sources take long to compile and a lot of memory per job: for the previous release (on rdna-boosts r440) all
   the default targets (679 files) took about 17 minutes with 12 jobs on a 12-core Ryzen 9 3900X.  Lower the job count if
-  the machine starts to swap.
+  the machine starts to swap.  The longest single files are `mmvf.cu`, the tile instances in `fattn-own-instances/` and
+  `mmvq.cu`; the build starts them first.
 
 Linux:
 
@@ -167,5 +170,4 @@ from earlier versions):
   10.0.0 ones.
 - With a model, the startup log lines listed under [Run and switches](README.md#run-and-switches).
 - The KLD reference ([STRUCTURE.md](STRUCTURE.md#lossy-parts), [HISTORY.md](HISTORY.md)) is the same binary with
-  `FRANK_ALL=0`.  With a `q8_0` cache it gives the same greedy tokens as the tree after RB alone (official llama.cpp with
-  the rdna-boosts code, built the same way).
+  `FRANK_ALL=0`, which turns this repository's own parts off and keeps the rdna-boosts code they build on.

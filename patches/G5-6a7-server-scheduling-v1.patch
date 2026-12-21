@@ -1,0 +1,571 @@
+diff --git a/tools/server/server-context-own-admit.inc b/tools/server/server-context-own-admit.inc
+new file mode 100644
+index 000000000..d7e49cf1b
+--- /dev/null
++++ b/tools/server/server-context-own-admit.inc
+@@ -0,0 +1,46 @@
++// Code copied or modified from rdna-boosts r453 (tag v18-8e821c729-r453,
++// https://github.com/stew675/llama-cpp-rdna-boosts), MIT License, Copyright (c) 2026 stew675 and the rdna-boosts contributors.
++// Moved out of struct server_context_impl in server-context.cpp: kv_admit_cells() and kv_admit_ok(), the KV admission
++// oracle.  One #include at the same place in the struct puts it back, so it sees the struct's members and the file's
++// statics; not a header.
++    // LLAMA_SERVER_KV_ADMIT: the cells an admitted request is charged.  `n_prompt` is what it will hold -- a
++    // running slot's committed prompt OR its request's prompt, whichever is larger, because a slot that has not
++    // prefilled yet holds nothing but is about to hold its whole prompt; the reserve is for its reply, capped by
++    // its own n_predict.
++    int64_t kv_admit_cells(const server_task & task, int64_t n_prompt) const {
++        const int32_t n_predict = task.params.n_predict != -1 ? task.params.n_predict : params_base.n_predict;
++        const int64_t reserve   = n_predict >= 0 ? std::min<int64_t>(n_predict, kv_admit_reserve) : kv_admit_reserve;
++        return n_prompt + reserve;
++    }
++
++    // LLAMA_SERVER_KV_ADMIT, the oracle server_slot_sched::admit asks before it picks a slot: may this task be
++    // launched now?  A refusal defers it until a slot is released (the member's comment says why this is the only
++    // point at which a request can be held back).  Slot-INDEPENDENT by contract -- see server_slot_sched::admit.
++    bool kv_admit_ok(const server_task & task) const {
++        if (!kv_admit || !params_base.kv_unified || task.is_parent() || task.n_tokens() <= 0) {
++            return true;
++        }
++        int64_t n_held = 0;
++        int     n_run  = 0;
++        for (const auto & other : slots) {
++            // an idle slot does not count: the launch path parks the residents and clears them for want of room
++            // (park_idle_slots_for_launch / try_clear_idle_slots), so an idle slot never has to be waited for.  A
++            // realtime slot WAITING FOR AUDIO does not count either: it is_processing() but holds no batch work
++            // (update_slots' all_idle counts it idle for the same reason), and charging it here would refuse a
++            // task that no release can ever make room for.
++            if (!other.is_processing() || other.audio_wait || other.task == nullptr) {
++                continue;
++            }
++            n_run  += 1;
++            n_held += kv_admit_cells(*other.task, std::max<int64_t>(other.task->n_tokens(), other.prompt.n_tokens()));
++        }
++        const int64_t n_need = kv_admit_cells(task, task.n_tokens());
++        // with nothing running the task always launches, so a prompt that fits the context on its own is never
++        // starved by this
++        if (n_run == 0 || n_held + n_need <= llama_n_ctx(ctx_tgt)) {
++            return true;
++        }
++        SRV_INF("KV admission: task %d needs %" PRId64 " cells, %d running slot(s) hold %" PRId64 " of %d; deferred until a slot is released\n",
++                task.id, n_need, n_run, n_held, (int) llama_n_ctx(ctx_tgt));
++        return false;
++    }
+diff --git a/tools/server/server-context-own-fair.inc b/tools/server/server-context-own-fair.inc
+new file mode 100644
+index 000000000..f39cd0bfe
+--- /dev/null
++++ b/tools/server/server-context-own-fair.inc
+@@ -0,0 +1,17 @@
++// Code copied or modified from rdna-boosts r453 (tag v18-8e821c729-r453,
++// https://github.com/stew675/llama-cpp-rdna-boosts), MIT License, Copyright (c) 2026 stew675 and the rdna-boosts contributors.
++// Moved out of struct server_context_impl in server-context.cpp: the fair-share switch and its rotating start
++// (members).  One #include at the same place in the struct puts it back, so it sees the struct's members and the file's
++// statics; not a header.
++    // LLAMA_SERVER_PREFILL_FAIR (on unless 0): give the slots that have prompt tokens a max-min fair share of
++    // the batch window instead of letting the lowest slot fill n_batch first.  Every active prompt is then
++    // admitted to every step, and a slot that needs less than its share returns the difference to the pool,
++    // which is redistributed among the slots that can still use it.  A kill-switch for bisection, not an
++    // opt-in: the share is measured to cost no throughput (a second sequence in the batch is free).
++    const bool prefill_fair = [] {
++        const char * e = getenv("LLAMA_SERVER_PREFILL_FAIR");
++        return e == nullptr || atoi(e) != 0;
++    }();
++
++    // rotating start for the fair-share walk, so the tie-break is not always slot 0
++    int32_t slot_next = 0;
+diff --git a/tools/server/server-context-own-kv-full.inc b/tools/server/server-context-own-kv-full.inc
+new file mode 100644
+index 000000000..24c86f84f
+--- /dev/null
++++ b/tools/server/server-context-own-kv-full.inc
+@@ -0,0 +1,68 @@
++// Code copied or modified from rdna-boosts r453 (tag v18-8e821c729-r453,
++// https://github.com/stew675/llama-cpp-rdna-boosts), MIT License, Copyright (c) 2026 stew675 and the rdna-boosts contributors.
++// Moved out of struct server_context_impl in server-context.cpp: kv_full_check(), the KV full stop.  One #include at
++// the same place in the struct puts it back, so it sees the struct's members and the file's statics; not a header.
++    // LLAMA_SERVER_KV_FULL_STOP: make room in the unified KV cache for this step's decode tokens; sets kv_free_step.
++    // Cells held = every slot's prompt tokens.  An n_cmpl parent and its children share their prefix cells
++    // (seq_cp), which this sum would count once per slot, so the check stays off while one is processing.
++    void kv_full_check() {
++        kv_free_step = -1;
++        if (!kv_full_stop || !params_base.kv_unified) {
++            return;
++        }
++        for (const auto & slot : slots) {
++            if (slot.is_processing() && slot.task != nullptr && (slot.task->is_parent() || slot.task->is_child())) {
++                return;
++            }
++        }
++        const int64_t n_ctx_total = llama_n_ctx(ctx_tgt);
++        const int64_t n_spec      = spec ? common_speculative_n_max(spec.get()) : 0;
++        auto is_gen = [](const server_slot & slot) {
++            return slot.state == SLOT_STATE_GENERATING && slot.task != nullptr &&
++                   slot.task->type != SERVER_TASK_TYPE_TTS && slot.task->type != SERVER_TASK_TYPE_REALTIME;
++        };
++        for (;;) {
++            int64_t n_held = 0;
++            int64_t n_idle = 0; // held by idle slots: the decode retry clears them on demand, as before
++            int64_t n_need = 0;
++            for (const auto & slot : slots) {
++                n_held += slot.prompt.n_tokens();
++                if (!slot.is_processing()) {
++                    n_idle += slot.prompt.n_tokens();
++                }
++                if (is_gen(slot)) {
++                    n_need += 1 + (slot.can_speculate() ? n_spec : 0);
++                }
++            }
++            const int64_t n_free = n_ctx_total - n_held;
++            if (n_need == 0) {
++                return; // nothing decoding: the prompt-only path is unchanged
++            }
++            if (n_need <= n_free) {
++                // the step's prompt tokens may also use what idle slots hold (a full batch makes the decode retry
++                // clear them), so the cap only binds when the room is not there at all
++                kv_free_step = n_free + n_idle - n_need;
++                return;
++            }
++            if (try_clear_idle_slots()) {
++                continue;
++            }
++            server_slot * victim = nullptr;
++            for (auto & slot : slots) {
++                if (is_gen(slot) && (victim == nullptr || slot.stats.n_gen > victim->stats.n_gen)) {
++                    victim = &slot;
++                }
++            }
++            if (victim == nullptr) {
++                return;
++            }
++            SLT_WRN(*victim, "KV cache full (%" PRId64 " of %" PRId64 " cells held, %" PRId64 " needed this step): ending the reply with a length stop after %d generated tokens\n",
++                    n_held, n_ctx_total, n_need, (int) victim->stats.n_gen);
++            victim->truncated      = true;
++            victim->stop           = STOP_TYPE_LIMIT_CONTEXT;
++            victim->has_next_token = false;
++            victim->print_timings();
++            send_final_response(*victim);
++            victim->release();
++        }
++    }
+diff --git a/tools/server/server-context-own-share.inc b/tools/server/server-context-own-share.inc
+new file mode 100644
+index 000000000..07cb9def0
+--- /dev/null
++++ b/tools/server/server-context-own-share.inc
+@@ -0,0 +1,112 @@
++// Code copied or modified from rdna-boosts r453 (tag v18-8e821c729-r453,
++// https://github.com/stew675/llama-cpp-rdna-boosts), MIT License, Copyright (c) 2026 stew675 and the rdna-boosts contributors.
++// Moved out of struct server_context_impl in server-context.cpp: share_prompt_budget(), the max-min fair share of the
++// prompt window.  One #include at the same place in the struct puts it back, so it sees the struct's members and the
++// file's statics; not a header.
++    // Max-min fair (water-filling) split of the prompt window across the slots that still have prompt tokens
++    // to place.  Each pass gives every remaining slot budget/n_active tokens; a slot that needs less leaves
++    // the difference in the pool, and the pool is shared again among the slots that can still use it.  The
++    // result is that nobody fills n_batch first and every active prompt is admitted to every step.  Rotation
++    // makes the tie-break fair across steps.  WIP: wip/session-scheduling/ in the delivery repo.
++    void share_prompt_budget(std::vector<int32_t> & prompt_budget, int32_t budget) {
++        if (slots.empty()) {
++            return;
++        }
++
++        std::vector<size_t>  active;
++        std::vector<int64_t> remaining(slots.size(), 0);
++
++        for (size_t i = 0; i < slots.size(); ++i) {
++            const size_t k = (slot_next + i) % slots.size();
++            const auto & s = slots[k];
++
++            if (!s.is_processing() || s.task == nullptr) {
++                continue;
++            }
++            // a request paused by official #33562 (--kv-unified-preempt) recomputes the tokens it had through the prompt
++            // window: without a share it never passed the fill loop's budget gate, so it never resumed and, with it
++            // paused, no new request started either (the server stalled, 12-21)
++            if (s.state == SLOT_STATE_PREEMPTED) {
++                const int64_t r = (int64_t) s.preempt_tokens.size() - (int64_t) s.prompt.n_tokens();
++                if (r > 0 && slot_sched.can_resume(get_slot_infos(), s.id, n_slot_release, (int32_t) llama_n_ctx(ctx_tgt))) {
++                    active.push_back(k);
++                    remaining[k] = r;
++                }
++                continue;
++            }
++            if (s.state != SLOT_STATE_PROCESSING_PROMPT && s.state != SLOT_STATE_STARTED) {
++                continue;
++            }
++            if (s.state == SLOT_STATE_WAIT_OTHER) {
++                continue; // a child waits for its parent's shared prefix
++            }
++            if (s.task->type == SERVER_TASK_TYPE_TTS || s.task->type == SERVER_TASK_TYPE_REALTIME ||
++                s.task->type == SERVER_TASK_TYPE_TRANSCRIBE_RT) {
++                continue; // these bypass the shared batch
++            }
++
++            // a STARTED slot still has its whole prompt to place; the cache-reuse prefix is only known inside
++            // the fill loop, so this is an upper bound (a slot that finishes early simply uses less)
++            const int64_t r = s.state == SLOT_STATE_STARTED
++                ? (int64_t) s.task->n_tokens()
++                : (int64_t) s.task->n_tokens() - (int64_t) s.prompt.n_tokens();
++            if (r <= 0) {
++                continue;
++            }
++
++            active.push_back(k);
++            remaining[k] = r;
++        }
++
++        // No permanent starvation: even when the decode tokens have committed the whole window (only
++        // possible when n_parallel is at or above n_batch), every active prompt still gets one token.  The
++        // batch then exceeds n_batch by at most n_active tokens and the outer llama_process() loop splits it
++        // into a second pass, which is the price of never starving a prompt.  Without this, a config with
++        // n_parallel >= n_batch would let the decoding slots deny prompt admission forever.
++        budget = std::max(budget, (int32_t) active.size());
++
++        // One token each FIRST: that is what keeps every active prompt in every step.
++        {
++            std::vector<size_t> next;
++            for (const size_t k : active) {
++                prompt_budget[k] += 1;
++                remaining[k]     -= 1;
++                budget           -= 1;
++                if (remaining[k] > 0) {
++                    next.push_back(k);
++                }
++            }
++            active.swap(next);
++        }
++
++        // then share the remainder
++        while (!active.empty() && budget > 0) {
++            const int64_t n_active = (int64_t) active.size();
++
++            const int32_t budget_before = budget;
++            std::vector<size_t> next;
++            for (size_t i = 0; i < active.size(); ++i) {
++                const size_t  k = active[i];
++                // the share is of the PASS's budget, not of what the earlier slots of this pass left: taken from
++                // the running budget, the first slot of the rotated order gets 2/3 of a two-slot window (1365 +
++                // 682 of 2048) instead of the max-min split below.
++                const int64_t share_i = (int64_t) budget_before / n_active;
++                const int64_t take    = std::min<int64_t>(remaining[k], share_i);
++
++                prompt_budget[k] += (int32_t) take;
++                remaining[k]     -= take;
++                budget           -= (int32_t) take;
++
++                if (remaining[k] > 0) {
++                    next.push_back(k);
++                }
++            }
++            active.swap(next);
++
++            if (budget == budget_before) {
++                break; // integer truncation gave nobody a token; the window is effectively committed
++            }
++        }
++
++        slot_next = (slot_next + 1) % (int32_t) slots.size();
++    }
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 9940475fe..b7d12e5ef 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -1280,6 +1280,8 @@ private:
+     // KV preemption: number of released slots, a paused request retries only after this changes
+     uint64_t n_slot_release = 0;
+ 
++#include "server-context-own-fair.inc" // LLAMA_SERVER_PREFILL_FAIR
++
+     std::unique_ptr<server_prompt_cache> prompt_cache;
+ 
+ #include "server-context-own-switches.inc" // LLAMA_SERVER_KV_ADMIT(_RESERVE) / _KV_FULL_STOP / _LAZY_IDLE_SLOTS / _PARK_IDLE_SLOTS / _CKPT_REUSE
+@@ -2097,6 +2099,36 @@ private:
+         SRV_INF("initializing, n_slots = %d, n_ctx_slot = %d, kv_unified = '%s'\n",
+                 params_base.n_parallel, n_ctx_slot(), params_base.kv_unified ? "true" : "false");
+ 
++        // KV admission and full stop: unset, they run only when the official preemption is off
++        // (--no-kv-unified-preempt); the two handle a full unified cache in different ways
++        kv_admit     = kv_admit_env     >= 0 ? kv_admit_env     != 0 : !params_base.kv_unified_preempt;
++        kv_full_stop = kv_full_stop_env >= 0 ? kv_full_stop_env != 0 : !params_base.kv_unified_preempt;
++
++        // KV admission: resolve the generation reserve now that the context exists, and hand the scheduler its
++        // oracle (a null predicate admits everything, which is what LLAMA_SERVER_KV_ADMIT=0 has to mean)
++        if (kv_admit_reserve < 0) {
++            const int64_t n_ctx_total = llama_n_ctx(ctx_tgt);
++            const int64_t n_share     = n_ctx_total / std::max(1, params_base.n_parallel);
++            kv_admit_reserve = (int32_t) std::max<int64_t>(1, std::min(n_share, (int64_t) n_ctx_slot()));
++        }
++        slot_sched.admit = kv_admit ? std::function<bool(const server_task &)>([this](const server_task & t) {
++            return kv_admit_ok(t);
++        }) : nullptr;
++        SRV_INF("KV admission: %s, reserve = %d cells/request, unified = %s\n",
++                kv_admit ? "on" : "off", kv_admit_reserve, params_base.kv_unified ? "true" : "false");
++
++        // LLAMA_SERVER_KV_FULL_STOP: the last resort when a reply outgrows its reserve anyway.  Printed because the
++        // behaviour it replaces is an HTTP 500, so a log has to say which arm ran; inert without a unified cache.
++        if (kv_full_stop && params_base.kv_unified) {
++            SRV_INF("%s", "KV full stop: on, a reply that no longer fits the cache ends with a length stop\n");
++        }
++        if (params_base.kv_unified) {
++            SRV_INF("KV full: official preemption = %s\n", params_base.kv_unified_preempt ? "on" : "off");
++        }
++
++        // the prompt admission policy, so a log always says which one ran (wip/session-scheduling)
++        SRV_INF("prefill admission: fair share = %s\n", prefill_fair ? "on" : "off");
++
+         // initialize slots
+         for (int i = 0; i < params_base.n_parallel; i++) {
+             slots.emplace_back();
+@@ -2621,6 +2653,8 @@ private:
+         }
+     }
+ 
++#include "server-context-own-admit.inc" // kv_admit_cells(), kv_admit_ok()
++
+     // save idle slots (except id_slot_keep) to the prompt cache; with a unified KV cache, also clear them
+     void cache_idle_slots(int32_t id_slot_keep = -1) {
+         if (!params_base.cache_idle_slots) {
+@@ -5156,6 +5190,27 @@ private:
+ 
+                 metrics_flush_idle();
+ 
++                // KV admission refuses a task that does not fit BESIDE the slots that run, and the deferred tasks are
++                // re-offered only when a slot is released: so a task that is re-offered and refused again (it still does
++                // not fit, or the released slot went to a newer request) waits for an unrelated request to finish.  With
++                // no slot processing at all the first deferred task is admitted (kv_admit_ok's n_run == 0), so re-offer
++                // them (official's pop_deferred_tasks: all of them, in order; the ones that still cannot start are
++                // deferred again in the same order).  The condition is deliberately "nothing is processing", not this branch's all_idle: a
++                // realtime slot waiting for audio is is_processing() and the loop still counts it idle, and
++                // re-offering into that state is refused again -- the wake would spin.
++                if (kv_admit && queue_tasks.queue_tasks_deferred_size() > 0) {
++                    bool any_processing = false;
++                    for (const auto & slot : slots) {
++                        if (slot.is_processing()) {
++                            any_processing = true;
++                            break;
++                        }
++                    }
++                    if (!any_processing) {
++                        queue_tasks.pop_deferred_tasks(-1);
++                    }
++                }
++
+                 return; // skip further processing
+ 
+             } else {
+@@ -5346,6 +5401,8 @@ private:
+         });
+     }
+ 
++#include "server-context-own-kv-full.inc" // kv_full_check()
++
+     void pre_decode() {
+         start_waiting_slots();
+         // the recomputed tokens of a paused request are decoded by now, it goes on where it was
+@@ -5433,6 +5490,8 @@ private:
+             }
+         });
+ 
++        kv_full_check();
++
+         // start populating the batch for this iteration
+         batch.clear();
+         batch_pp_tail = false;
+@@ -5606,6 +5665,37 @@ private:
+         auto & alora_scale       = batch.alora_scale;
+         auto & alora_disabled_id = batch.alora_disabled_id;
+ 
++        // max-min fair share of the prompt window: the decode tokens are already in the batch, so share what
++        // is left across every slot that still has prompt tokens.  See share_prompt_budget().
++        std::vector<int32_t> prompt_budget(slots.size(), 0);
++        const size_t n_batch_decode = batch.size(); // the decode tokens are already in; prompt tokens are not
++
++        // LLAMA_SERVER_KV_FULL_STOP: this step's prompt tokens only take the cells left after the decode tokens.  A
++        // separate fill limit, so it bounds the step's total whatever the per-slot shares are (the fair share floors
++        // each prompt at one token), and n_batch keeps its meaning for the size checks that reject a request.
++        int32_t n_batch_fill = n_batch;
++        if (kv_free_step >= 0 && batch.size() > 0) {
++            n_batch_fill = (int32_t) std::min<int64_t>(n_batch, (int64_t) batch.size() + kv_free_step);
++        }
++
++        // the step's window: every prompt shares what the decode tokens leave of n_batch
++        const int32_t cap    = n_batch;
++        const int32_t budget = std::max(0, cap - (int32_t) batch.size());
++
++        if (prefill_fair && !use_mixed_batch()) {
++            share_prompt_budget(prompt_budget, budget);
++        } else {
++            // kill-switch: keep today's slot-order fill -- every slot may add up to the whole remaining window,
++            // so the lowest slot that wants one wins, exactly as before.
++            //
++            // A mixed / non-causal batch (use_mixed_batch(): no memory, or no causal attention) is the
++            // same path: add_prompt_mixed() places a whole prompt at once, so a per-sequence share is not
++            // expressible there.  The policy is left off rather than half-applied.
++            for (auto & b : prompt_budget) {
++                b = budget;
++            }
++        }
++
+         // next, batch any pending prompts without exceeding n_batch
+         if (params_base.cont_batching || batch.size() == 0) {
+             bool add_ok = true; // false means the batch is full, skip remaining slots
+@@ -6244,6 +6334,9 @@ private:
+                     // the number of tokens added to the batch for the current slot
+                     const auto n_tokens_cur = batch.size() - n_tokens_prev;
+ 
++                    SLT_DBG(slot, "fair share: budget = %d, added = %d, batch = %d / %d\n",
++                            n_prompt_budget, (int32_t) n_tokens_cur, (int32_t) batch.size(), n_batch);
++
+                     const auto n_tokens_start = slot.prompt.n_tokens() - n_tokens_cur;
+ 
+                     // FRANK_KQ_BLAS_TAIL=own: this batch holds the slot's tail (it starts where the batch before was ended)
+diff --git a/tools/server/server-slot-sched.cpp b/tools/server/server-slot-sched.cpp
+index 6207feb91..98a806e2d 100644
+--- a/tools/server/server-slot-sched.cpp
++++ b/tools/server/server-slot-sched.cpp
+@@ -1033,6 +1033,8 @@ server_prompt_cache_state * server_prompt_cache::alloc(const server_prompt & pro
+         if (len == (int) it->prompt.tokens.size() && are_lora_equal(it->prompt.lora, prompt.lora)) {
+             SRV_TRC(" - removing obsolete cached prompt with length %d\n", len);
+ 
++            recycle(std::move(it->data.main));
++            recycle(std::move(it->data.drft));
+             it = states.erase(it);
+         } else {
+             ++it;
+@@ -1054,8 +1056,8 @@ server_prompt_cache_state * server_prompt_cache::alloc(const server_prompt & pro
+ 
+     // check if we can allocate enough memory for the new state
+     try {
+-        state_data_tgt.resize(state_size_tgt);
+-        state_data_dft.resize(state_size_dft);
++        state_data_tgt = take(state_size_tgt);
++        state_data_dft = take(state_size_dft);
+     } catch (const std::bad_alloc & e) {
+         SRV_ERR("failed to allocate memory for prompt cache state: %s\n", e.what());
+ 
+@@ -1093,6 +1095,9 @@ void server_prompt_cache::flush_to_disk() {
+ 
+ void server_prompt_cache::pop_oldest() {
+     save_to_disk(states.front());
++    // the delivery's spare pool gets the buffers back, as at every other erase site
++    recycle(std::move(states.front().data.main));
++    recycle(std::move(states.front().data.drft));
+     states.pop_front();
+ }
+ 
+@@ -1116,6 +1121,12 @@ std::list<server_prompt_cache_state>::const_iterator server_prompt_cache::find_b
+             continue;
+         }
+ 
++        if (it->data.main.empty()) {
++            // already consumed: a restore that failed after the main buffer was transferred leaves the entry behind
++            // with no state to restore.  Matching it again would compare against zero bytes and report success.
++            continue;
++        }
++
+         const int lcp_cur = it->prompt.tokens.get_common_prefix(tokens_new);
+ 
+         const float f_keep_cur = float(lcp_cur) / it->prompt.tokens.size();
+@@ -1139,6 +1150,21 @@ std::list<server_prompt_cache_state>::const_iterator server_prompt_cache::find_b
+     return it_best;
+ }
+ 
++// The delivery's entry point (block 16): the same lookup as a MUTABLE iterator, because the residency/parking
++// policy holds the chosen entry out of the eviction its own save may cause (`server-context.cpp`).  Upstream's
++// `find_better` above is the const form and carries the `lcp` and `f_keep_best` out-parameters, so this is a thin wrapper and the
++// two cannot drift.  `states.erase(it, it)` on an EMPTY range is the standard way to turn a const_iterator into a
++// mutable one -- it is upstream's own idiom in `load()` below -- and it erases nothing.
++std::list<server_prompt_cache_state>::iterator server_prompt_cache::find(const server_prompt & prompt, const server_tokens & tokens_new,
++        const std::vector<common_adapter_lora_info> & lora_new) {
++    int   lcp    = 0;
++    float f_keep = 0.0f;
++
++    const auto it_best = find_better(prompt, tokens_new, lora_new, lcp, f_keep);
++
++    return states.erase(it_best, it_best);
++}
++
+ bool server_prompt_cache::has_better(const server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, int32_t n_ctx_slot) const {
+     int lcp = 0;
+     float f_keep = -1.0f;
+@@ -1213,6 +1239,11 @@ bool server_prompt_cache::load(server_prompt & prompt, const server_tokens & tok
+ 
+         prompt = std::move(it_best->prompt);
+ 
++        // the entry is only released once the WHOLE restore has succeeded (upstream #32828): a failure above
++        // leaves it in `states`, so its buffers must still be there for the next attempt.  The delivery's spare
++        // pool gets them here, at the same point the entry itself goes -- every other erase site does this.
++        recycle(std::move(it_best->data.main));
++        recycle(std::move(it_best->data.drft));
+         states.erase(it_best);
+ 
+         SRV_TRC("slot %d: prompt cache restore took %.2f ms\n", id_slot, (ggml_time_us() - t_start) / 1000.0);
+@@ -1292,6 +1323,13 @@ server_slot_plan server_slot_sched::select(const std::vector<server_slot_info> &
+ 
+     bool update_cache = false;
+ 
++    // the KV admission verdict comes FIRST, before any candidate is considered: it is a whole-request decision
++    // (see `admit`), so it cannot depend on which slot would have been picked, and asking it here means a request
++    // that cannot fit is deferred exactly like one that finds no slot -- the caller needs no second defer site
++    if (admit && !admit(task)) {
++        return { -1, false };
++    }
++
+     // a new request would take the cells that a paused request needs to resume, so it waits
+     for (const auto & slot : slots) {
+         if (slot.is_paused) {
+@@ -1317,6 +1355,14 @@ server_slot_plan server_slot_sched::select(const std::vector<server_slot_info> &
+                 return { ret->id, false };
+             }
+ 
++            // an EMPTY pinned slot has no cells of its own to reuse, so the prompt cache is the only way to avoid
++            // reprocessing its whole prompt -- and it is emptied for want of room in a unified cache (the lazy idle
++            // slots' try_clear_idle_slots saves it to the cache and clears it; with them off, the pass after every
++            // launch does).  An empty save is a no-op, so this costs nothing.  A pinned slot that HOLDS a prompt keeps
++            // update_cache = false on purpose: its cells are reused by the common-prefix path, and update_prompt_cache's
++            // save would be a multi-gigabyte host copy per request (r380).
++            update_cache = ret->prompt->tokens.empty();
++
+             SLT_INF(*ret, "selected slot by id (%d)\n", task.id_slot);
+         }
+     }
+diff --git a/tools/server/server-slot-sched.h b/tools/server/server-slot-sched.h
+index ba3b2dff6..aeee37a8d 100644
+--- a/tools/server/server-slot-sched.h
++++ b/tools/server/server-slot-sched.h
+@@ -7,6 +7,7 @@
+ 
+ #include <atomic>
+ #include <filesystem>
++#include <functional>
+ #include <list>
+ #include <map>
+ #include <memory>
+@@ -275,6 +276,10 @@ struct server_prompt_cache {
+     // in tokens, 0 = no limit
+     size_t limit_tokens = 0;
+ 
++    // buffers of states that were restored or evicted, kept for the next save: a large state buffer costs about as much to
++    // zero-fill and fault in as to copy from the device, and as much again to free (LLAMA_SERVER_CACHE_REUSE=0: off)
++    std::vector<common_state_data> spare;
++
+     size_t size() const;
+ 
+     size_t n_tokens() const;
+@@ -367,6 +372,17 @@ struct server_slot_sched {
+     // the memory can only be copied as a whole: the donor must end a batch exactly at the end of the shared tokens
+     bool donor_exact = false;
+ 
++    // The KV admission ORACLE: may this task be admitted into the KV cache at all right now?  Injected by the
++    // owner (the server context, which owns the context size and the slots' held cells), so the scheduler stays a
++    // decision object that knows nothing about cells, reserves or margins.  It is asked ONCE, before a candidate
++    // is chosen, and a refusal travels the caller's existing "no slot is available -> defer" path -- so there is
++    // no second defer site, the release wake and the deferred count cover it for free, and a prompt pinned to an
++    // idle `id_slot` is refused by the same path.  It therefore MUST stay slot-INDEPENDENT: a whole-request
++    // go/no-go, never "does it fit on this candidate" (that would have to be asked per candidate, inside the
++    // selection loops below, and a refinement such as "reuse this slot's resident prefix" would silently be
++    // wrong here).  Null = admit everything (the stock behaviour).
++    std::function<bool(const server_task &)> admit;
++
+     // idle slots that lose the least by being reused: empty slots first, then the least recently used ones
+     std::vector<int> get_free_slots(const std::vector<server_slot_info> & slots, size_t n_slots_needed, int exclude_id_slot) const;
+ 

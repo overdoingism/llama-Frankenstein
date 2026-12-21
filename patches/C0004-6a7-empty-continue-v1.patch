@@ -1,8 +1,8 @@
 diff --git a/tools/server/server-common.cpp b/tools/server/server-common.cpp
-index 70af684ce..d21c0f732 100644
+index 6ccf52007..f39daaf44 100644
 --- a/tools/server/server-common.cpp
 +++ b/tools/server/server-common.cpp
-@@ -1649,6 +1649,16 @@ json oaicompat_chat_params_parse(
+@@ -1671,6 +1671,16 @@ json oaicompat_chat_params_parse(
          && !inputs.messages.back().tool_calls.empty()) {
          throw std::invalid_argument("Cannot continue an assistant message that contains tool calls.");
      }

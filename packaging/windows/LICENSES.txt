@@ -71,9 +71,9 @@ SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------------------------
 3. llama-cpp-rdna-boosts
-   Covers:  its code in this repository's RB patches, compiled into the llama.cpp programs and DLLs in this package
+   Covers:  its code in this repository's J and G patches, compiled into the llama.cpp programs and DLLs in this package
    License: MIT
-   Source:  patches/rb/LICENSE of this repository (github.com/stew675/llama-cpp-rdna-boosts LICENSE, unchanged)
+   Source:  third_party/rdna-boosts/LICENSE of this repository (github.com/stew675/llama-cpp-rdna-boosts LICENSE, unchanged)
 ----------------------------------------------------------------------------------------------------------------------
 
 MIT License

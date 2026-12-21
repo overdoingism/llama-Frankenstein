@@ -3,6 +3,52 @@
 Every update of this repository, newest first.  The short table is in the [README](README.md#history).  Written with
 Claude (AI).
 
+## 2026-12-21: Official llama.cpp 6a72ead81, RB inside the groups
+
+Version `2026122119`.  Nineteen patch files; RB's file is gone, its license and notice are in
+[`third_party/rdna-boosts/`](third_party/rdna-boosts).
+
+- **The base** follows official llama.cpp from `4f0f9685e` to `6a72ead81` (2026-12-20, 223 commits).  Where official
+  llama.cpp now does what these patches do, the two were measured against each other and the faster one kept, official
+  llama.cpp's when they measured even:
+  - the Qwen3.x attention output gate without its copy (#35118): even, official's graph now;
+  - official llama.cpp's flash-attention kernels (with #32741's RDNA4 tuning): prefill 2.4-7.6 % slower than ours, so ours
+    stay;
+  - a full unified KV cache: official llama.cpp's preemption (#33562, `--kv-unified-preempt`, on by default) pauses the
+    newest request and recomputes it later, about 5 % faster than rdna-boosts' KV admission and full stop in a load that
+    fills the cache; those two now run only with `--no-kv-unified-preempt` ([SWITCHES-RB.md](SWITCHES-RB.md)), and the
+    fair share of the prompt window gives a paused request its share, so it resumes.  The output of such a load changes
+    (the requests that run together change); a cache that does not fill is not affected.
+- **RB inside the groups.**  RB is no longer a patch of its own: each part of the rdna-boosts code is in the patch of the
+  group it belongs to (the attention kernels in J1, the prefill kernels in J2, the matvec kernels in J3, and so on; the
+  multi-GPU code in G4, the server's scheduling in G5 and the KV window in G6, new).  Before that, more of it went back to
+  official llama.cpp:
+  - the multi-GPU code for other models and architectures, the scheduler's input copies and its per-copy events; the
+    all-reduce's `auto` is the copy-engine chain, RCCL only where the copy engine cannot be set up;
+  - the 9-16 row MMQ choice (official llama.cpp's few-row kernels; where two slots verify together the values change);
+  - the MTP drafter's adaptive depth, alignment and draft KV window; the prefill duty (with C0003, removed), `-ib`,
+    `-of`, the router preset's environment and `--lazy-mode mlock`;
+  - the check that K and V have one cache type (official llama.cpp's own check for MLA models stays, and J1 refuses a
+    pair with only one of them `q8_0r`); the shutdown of deferred requests (#33404);
+  - code that only printed or timed, and the rdna-boosts flash-attention kernels' branches for other GPUs.  The
+    flash-attention kernels kept are in files of their own (`fattn-own-*`), the official ones are official again but for
+    four hook lines, and the build option `FRANK_FA_TYPES` lists the cache types they get instances for.
+  Kept: the host rows of the target's layer inputs a DFlash draft reads are reserved only when that path is taken (in
+  this build official llama.cpp's way reserved 200 MiB more pinned host memory up front).
+- **Fixes**: a fused-op probe graph is no larger than the context's ubatch, so a MoE model whose experts only the MoE cache
+  serves (official llama.cpp's limit: 32 tokens a ubatch) no longer fails at load; the meta backend's split plan is called directly, so the other backends' interface tables are
+  official again.
+- **The groups**: J1 v13, J2 v23, J3 v17, J4 v4, J5 v8, J6 v19, J7 v8 (each with its rdna-boosts part); FW1 v8.1 (with
+  `FRANK_KQ_BLAS_EXT_FRAG=1` several gfx1201 GPUs each load its kernels); C0001, C0002, C0004 v1 as before; C0006 (the
+  fusion-window range check also checks a leaf in the compute buffer) and C0007 (official llama.cpp's convert scratch
+  off by default) new; C0003 removed; G1, G2 v1 as before, G3 v2 (rdna-boosts' WDDM free memory), G4, G5, G6 v1 new.
+- Checked on two R9700s with Qwen3.8-27B UD-Q4_K_XL at each step against the main line before it: the 22-request smoke
+  gives the same tokens (but where the MMQ few-row choice changed), all switches off gives the same tokens as the
+  rdna-boosts code alone, decode purity with and without the draft, several sequences, two overlapping requests,
+  48K-token Chinese / English greedy generation, 4-slot reliability; official llama.cpp's `test-llama-archs` (456 tests)
+  and `test-server-component` pass, `test-backend-ops` shows only the known failures.  [Performance](README.md#performance)
+  was not measured again.
+
 ## 2026-12-16: Official llama.cpp 4f0f9685e, RB smaller
 
 Version `2026121621`.  Sixteen patch files; T0139J2 is merged into J2 and its file is gone.
@@ -53,7 +99,7 @@ unchanged.
 Version `2026121517`.  Every patch file is new.
 
 - **The base is official llama.cpp** `4a32c88fe` instead of an rdna-boosts release.  The rdna-boosts code the groups
-  build on is RB ([`patches/rb/`](patches/rb)): release r453 for dense models on RDNA4, as one patch, with rdna-boosts'
+  build on is RB (then `patches/rb/`): release r453 for dense models on RDNA4, as one patch, with rdna-boosts'
   license, a notice, and a header in every hand-written file it adds or changes; it includes rdna-boosts r457's fix for
   its issue #418.  Nothing else is fetched ([BUILD.md](BUILD.md)).
 - **Dense models only.**  X2 (the MoE experts' prefill) and C0005 (Qwen4 with several sequences) are removed, and
@@ -123,7 +169,7 @@ Version `2026120715`.  J2 v17.3 (part a) and C0005 v1, new; the other files as i
   [stew675/llama-cpp-rdna-boosts#445](https://github.com/stew675/llama-cpp-rdna-boosts/issues/445)).  C0005 keeps the kq
   mask in a context with a unified cache and more than one sequence, the top-k taking it unstriped so that one device copy
   serves every layer: about 0.55 GiB more VRAM at `-c 98304` with 4 slots, where rdna-boosts' `GGML_QSA_DERIVED_VIS=0`
-  costs 4.5 GiB.  `FRANK_ALL=0` does not turn it off ([STRUCTURE.md](STRUCTURE.md#c0005-qwen4-the-sparse-attentions-visibility-with-several-sequences)).
+  costs 4.5 GiB.  `FRANK_ALL=0` does not turn it off (STRUCTURE.md described it until version `2026121517`, when it left with the other MoE parts).
 - Checked: on Qwen3.8-27B UD-Q4_K_XL the 22 server requests give the same text as before.  On Qwen4-35B-A3B with 4 slots,
   `--kv-unified` and the MTP draft, no request read another's content over 6 rounds of a 16-job mix and 8 rounds of a
   public-text check (stock r440: 8 of 8 rounds), and one request at a time gives the same text as without C0005.
@@ -158,13 +204,13 @@ before.  A major update: the first group for MoE models, and Qwen4-35B-A3B in [P
   about 3 % per step); with n-gram drafts alone or no draft model it stays off as well.  `FRANK_STEP_LOOP=1` still
   forces it.
 - C0001-C0004, new: three defaults of code that is not ours set to the values the measurements use, and one server check
-  ([STRUCTURE.md](STRUCTURE.md#c0001-c0004-defaults-and-one-server-check)).  C0001: ROCm's `HSA_USERPTR_FOR_PAGED_MEM=0` on
+  ([STRUCTURE.md](STRUCTURE.md#c0001-c0002-c0004-c0006-and-c0007-defaults-and-two-checks)).  C0001: ROCm's `HSA_USERPTR_FOR_PAGED_MEM=0` on
   Linux, so the README's command no longer sets it.  C0002: the HIP compute-buffer margin 5 % (rdna-boosts: 10 %).  C0003:
   llama-server's prefill duty off (rdna-boosts: 16).  C0004: a request to continue an empty final assistant message gets 400;
   upstream rendered it with no assistant header, and Qwen4-35B-A3B then ended its answer at the first token.  `FRANK_ALL=0`
   keeps rdna-boosts' behavior.
 - X2 v1, new: the routed experts' Q4_K / Q5_K / Q6_K prefill matmuls of a MoE model in f16, in place of the q8_1
-  activations and rdna-boosts' routed MMQ kernel ([STRUCTURE.md](STRUCTURE.md#x2-moe-prefill-the-routed-experts-matmuls-in-f16)).
+  activations and rdna-boosts' routed MMQ kernel (STRUCTURE.md described it until version `2026121517`, when it left with the other MoE parts).
   Qwen4-35B-A3B UD-Q4_K_XL: prefill +6.2 % at 32K and +5.6 % at 8K against `FRANK_X2F=0`, decode unchanged.  The values
   move toward an f32 product (NMSE against it 1.3e-7 to 5.1e-7, MMQ's 0.9e-4 to 4.7e-4); the KLD against a build with the
   routed products in f32 is at the run-to-run floor, as MMQ's.
