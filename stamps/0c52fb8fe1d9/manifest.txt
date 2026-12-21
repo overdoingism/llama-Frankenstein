@@ -1,0 +1,23 @@
+# llama-Frankenstein public manifest: commit 0c52fb8fe1d970ca84296cf4468e52ebd334807a, tree f541c31d7097b71a6d907059bbad2965e24e0551, committed 2026-11-30T13:34:54+08:00
+# made 2026-11-30T13:35:04+08:00; sha256 of `git archive --format=tar <commit>` and of each file at the commit
+# entries 20
+ac320b6b2b8b0916e85592b513633ef0cccd99f5c6bda3c80624d9ef1045bb3b  archive:0c52fb8fe1d970ca84296cf4468e52ebd334807a
+b048f29cc9cbd9aa4426138e2494bc78927e72b301c0dca170b1b5f0cfd0d63d  file:.github/workflows/windows-gfx1201.yml
+e055012d9f45d2df28d039f6ace6cc6c56260f0348a28bd5a3c4007c53e0c3a7  file:BUILD.md
+8b91495807ffa56a883556af87f9a82adf3f09e377231e036a5cf4f55c01ba47  file:LICENSE
+61efb39b1dd6646e31512c15c5c769e8a9617ccab0416194fffc7ee226db5ea7  file:README.md
+8b525972eccd899e4db2df7584b265f95a014f86918d7ee9c63ea3e5a9a347fe  file:STRUCTURE.md
+c4cb01c00013f6d83b9cef5eb3b7e759550bc2f4fc3721ee10606d60583d45b9  file:SWITCHES.md
+ad9e05c18e5cb9c4569a1e7c439abc2d27c07f118f5431e2555626463b654655  file:packaging/windows/LICENSES.txt
+c25d8d59b09bb5b79887b13cf5e61e01ef3c10cea6dbbceaf3967c23df80c28d  file:packaging/windows/README.txt
+401d2fb7b441dcb8fd406296c8c49006a5b2848125ca2ace03d1ad5f15d35b07  file:packaging/windows/package.ps1
+0b6012403478c8c11c86d0c27be19c9182d97337fdf251f15df741f8a8d0359c  file:packaging/windows/run-server-sample.ps1
+b9f80c9e77ad97090908c42da422f33ee767a13ceb386bd3f1e9b49851ad859b  file:patches/FW1-919-wmma-v2.patch
+83e367e1c641418b5d87b0a32079ea626c00d52775cd96af79c7d555dcadaf67  file:patches/J1-919-attention-v5.patch
+913bce883dcfc1c39931ac750b4a2eb6788b02cf70db2fb052550224cf7e8c60  file:patches/J2-919-prefill-a-v16.patch
+8e9ecf8daf6df4c1dce2cddfaf875f7cdf584066dca72d008667a23cd76504d9  file:patches/J2-919-prefill-b-v16.patch
+3e67aba6839f50779547cb2a81f0189754127fa1a0ce9a1d1b1ada25b1230f42  file:patches/J3-919-decode-v6.patch
+d52d8b8ceaf53118aea63fb108a99cf11f950e058e437699396f04c5750f2b09  file:patches/J4-919-sampling-v1.patch
+9795762342177e750fbdaa84f1367210b68be6a19e0f37f7db851e71b809b73a  file:patches/J5-919-speculative-v3.1.patch
+75919b2435a7aa50914f360cc1a82b6f6942ac6e914c1f0ea999b220f55227b4  file:patches/J6-919-step-v11.patch
+d6372afdda2feae0e767fa46c1894c342f8446da2b07936975ddba05685c97e6  file:patches/J7-919-state-v3.2.patch

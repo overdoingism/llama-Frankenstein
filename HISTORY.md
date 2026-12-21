@@ -3,6 +3,13 @@
 Every update of this repository, newest first.  The short table is in the [README](README.md#history).  Written with
 Claude (AI).
 
+## 2026-12-21: Timestamps in main
+
+The timestamps of `0c52fb8fe1d9`, `30d68f40145f`, `d0a804a43920` and `82a8a645fa59` moved from the branch `stamps` into
+the folder [`stamps/`](stamps/) of `main`, and the branch is gone; from now on the folder of a stamped commit comes in the
+commit right after it ([README](README.md#timestamp)).  The OpenTimestamps proofs of `d0a804a43920` and `82a8a645fa59`
+now carry their Bitcoin attestations.  No patch or build step changed; the version stays `2026122119`.
+
 ## 2026-12-21: Official llama.cpp 6a72ead81, RB inside the groups
 
 Version `2026122119`.  Nineteen patch files; RB's file is gone, its license and notice are in

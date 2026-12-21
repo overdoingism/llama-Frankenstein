@@ -178,10 +178,12 @@ reference of the KLD figures ([STRUCTURE.md](STRUCTURE.md#lossy-parts), [HISTORY
 
 ## Timestamp
 
-The first commit of this history, `0c52fb8fe1d970ca84296cf4468e52ebd334807a`, is timestamped: a manifest of the sha256 of
-its `git archive` and of each of its files carries RFC 3161 timestamps (FreeTSA, DigiCert) and an OpenTimestamps proof, all
-in the branch [`stamps`](https://github.com/overdoingism/llama-Frankenstein/tree/stamps/stamps/0c52fb8fe1d9).  The
-manifest's sha256: `c00eb793b147159093f46ed436aa7ec03117dc1f4c065460c3b58c6c45ad17fd`.
+Some commits of `main` are timestamped: a manifest of the sha256 of the commit's `git archive` and of each of its files
+carries RFC 3161 timestamps (FreeTSA, DigiCert) and an OpenTimestamps proof, in [`stamps/`](stamps/) (one folder per
+commit; [`stamps/README.md`](stamps/README.md) says how to check them).  A commit cannot carry its own digest, so the
+folder of a stamped commit is added by the commit right after it.  Stamped so far:
+`0c52fb8fe1d9` (the first commit of this history; the manifest's sha256
+`c00eb793b147159093f46ed436aa7ec03117dc1f4c065460c3b58c6c45ad17fd`), `30d68f40145f`, `d0a804a43920`, `82a8a645fa59`.
 
 ## Notice
 
