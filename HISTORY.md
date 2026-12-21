@@ -3,6 +3,14 @@
 Every update of this repository, newest first.  The short table is in the [README](README.md#history).  Written with
 Claude (AI).
 
+## 2026-12-22: The two reduction-order switches
+
+[SWITCHES-RB.md](SWITCHES-RB.md): the row of `GGML_CUDA_RMS_NORM_VEC` still had rdna-boosts' own words (a prefill gain and
+approximate fused norms); it now says what this code does (the fused norms follow the switch and give the same bits as
+the unfused norm, one fusion stands down) and what it measured on 2026-12-21.  New row: the compile definition
+`GGML_HIP_WARP_REDUCE_UPSTREAM` (official llama.cpp's warp sum order), which no document named.  Both stay off by
+default.  No patch or build step changed; the version stays `2026122119`.
+
 ## 2026-12-21: Timestamps in main
 
 The timestamps of `0c52fb8fe1d9`, `30d68f40145f`, `d0a804a43920` and `82a8a645fa59` moved from the branch `stamps` into
