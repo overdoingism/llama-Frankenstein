@@ -411,10 +411,10 @@ index 55988106b..83183db5e 100644
  json oaicompat_completion_params_parse(const json & body);
  
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index b9fe60bf3..9940475fe 100644
+index 3078df64c..0fa07ec29 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -2443,9 +2443,22 @@ private:
+@@ -2444,9 +2444,22 @@ private:
                  /* media_path            */ params_base.media_path,
                  /* media_allow_private   */ params_base.media_allow_private_urls,
                  /* force_pure_content    */ params_base.force_pure_content_parser,
@@ -437,7 +437,7 @@ index b9fe60bf3..9940475fe 100644
              {
                  auto caps = common_chat_templates_get_caps(chat_params.tmpls.get());
                  auto it = params_base.default_template_kwargs.find("preserve_reasoning");
-@@ -7256,11 +7269,15 @@ std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
+@@ -7257,11 +7270,15 @@ std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
          // process prompt
          std::vector<server_tokens> inputs;
  
@@ -455,7 +455,7 @@ index b9fe60bf3..9940475fe 100644
              inputs.push_back(process_mtmd_prompt(ctx_server.mctx, prompt.get<std::string>(), files, ctx_server.init_opt));
          } else {
              // Everything else, including multimodal completions.
-@@ -8336,7 +8353,20 @@ void server_routes::init_routes() {
+@@ -8337,7 +8354,20 @@ void server_routes::init_routes() {
              meta->chat_params,
              files,
              session);

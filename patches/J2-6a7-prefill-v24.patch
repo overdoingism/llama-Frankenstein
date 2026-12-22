@@ -13686,7 +13686,7 @@ index c478f3e0c..d7981f452 100644
              const float sv = scaled & 2 ? 0.125f : 1.0f;
              ggml_backend_tensor_set(k_scale, &sk, 0, sizeof(sk));
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 7907794b1..4fd63bd28 100644
+index 7907794b1..c49622152 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
 @@ -1,3 +1,5 @@
@@ -13733,7 +13733,7 @@ index 7907794b1..4fd63bd28 100644
          last_nl_pos    = 0;
          generated      = {};
          has_new_line   = false;
-@@ -1218,6 +1232,204 @@ private:
+@@ -1218,6 +1232,205 @@ private:
  
      std::unique_ptr<server_prompt_cache> prompt_cache;
  
@@ -13828,17 +13828,18 @@ index 7907794b1..4fd63bd28 100644
 +        }
 +        llama_memory_t mem = llama_get_memory(ctx_tgt);
 +        const int32_t n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(model_tgt));
-+        llama_batch b = llama_batch_init(T, 0, 1);
++        // the batch_ext API (llama_decode(llama_batch) converts to the same batch: sequence 0, one position, no output)
++        llama_batch_ext * b = llama_batch_ext_init(ctx_tgt);
 +        auto decode = [&](int32_t p0, int32_t n) {
-+            b.n_tokens = n;
++            llama_batch_ext_clear(b);
 +            for (int32_t i = 0; i < n; i++) {
-+                b.token[i]     = (llama_token) ((1000 + 7919LL * (p0 + i)) % n_vocab);
-+                b.pos[i]       = p0 + i;
-+                b.n_seq_id[i]  = 1;
-+                b.seq_id[i][0] = 0;
-+                b.logits[i]    = false;
++                const llama_pos pos = p0 + i;
++                const int32_t   idx = llama_batch_ext_add_token(b, 0, (llama_token) ((1000 + 7919LL * (p0 + i)) % n_vocab));
++                if (idx < 0 || !llama_batch_ext_set_pos(b, idx, &pos)) {
++                    return false;
++                }
 +            }
-+            return llama_decode(ctx_tgt, b) == 0;
++            return llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, b) == 0;
 +        };
 +        auto run = [&](bool split) -> double {
 +            llama_memory_clear(mem, true);
@@ -13871,7 +13872,7 @@ index 7907794b1..4fd63bd28 100644
 +        }
 +        llama_memory_clear(mem, true);
 +        llama_synchronize(ctx_tgt);
-+        llama_batch_free(b);
++        llama_batch_ext_free(b);
 +        llama_perf_context_reset(ctx_tgt);
 +        if (pp_tail_rate < 0.0) {
 +            SRV_WRN("prompt tail: not measured (one batch of %d tokens: %.0f ms)%s\n", T, w,
@@ -13938,7 +13939,7 @@ index 7907794b1..4fd63bd28 100644
      server_metrics metrics;
  
      // queued prompt stats - llama_decode() is async, so the timing is only valid after a sync
-@@ -1601,6 +1813,44 @@ private:
+@@ -1601,6 +1814,44 @@ private:
              }
          }
  
@@ -13983,7 +13984,7 @@ index 7907794b1..4fd63bd28 100644
          slots.clear();
  
          ctx_tgt_seq_rm_type = common_context_can_seq_rm(ctx_tgt);
-@@ -4145,6 +4395,7 @@ private:
+@@ -4145,6 +4396,7 @@ private:
  
          // start populating the batch for this iteration
          batch.clear();
@@ -13991,7 +13992,7 @@ index 7907794b1..4fd63bd28 100644
  
          // track if given slot can be batched with slots already in the batch
          auto & slot_batched = batch.slot_batched;
-@@ -4638,6 +4889,7 @@ private:
+@@ -4638,6 +4890,7 @@ private:
  
                          slot.stats.n_prompt_cached    = n_past;
                          slot.stats.n_prompt_processed = 0;
@@ -13999,7 +14000,7 @@ index 7907794b1..4fd63bd28 100644
  
                          metrics.add_prompt_cached(n_past);
  
-@@ -4856,6 +5108,37 @@ private:
+@@ -4856,6 +5109,37 @@ private:
                                  break;
                              }
                          }
@@ -14037,7 +14038,7 @@ index 7907794b1..4fd63bd28 100644
                      }
  
                      // the number of tokens added to the batch for the current slot
-@@ -4863,6 +5146,11 @@ private:
+@@ -4863,6 +5147,11 @@ private:
  
                      const auto n_tokens_start = slot.prompt.n_tokens() - n_tokens_cur;
  
@@ -14049,7 +14050,7 @@ index 7907794b1..4fd63bd28 100644
                      const bool near_prompt_end = slot.task->n_tokens() < slot.prompt.n_tokens() + n_ubatch;
  
                      const bool is_user_start = spans.is_user_start(n_tokens_start);
-@@ -4892,6 +5180,10 @@ private:
+@@ -4892,6 +5181,10 @@ private:
                          if (!is_user_start && !near_prompt_end) {
                              do_checkpoint = false;
                          }
@@ -14060,7 +14061,7 @@ index 7907794b1..4fd63bd28 100644
                      }
  
                      const auto pos_min = llama_memory_seq_pos_min(llama_get_memory(ctx_tgt), slot.id);
-@@ -5095,12 +5387,19 @@ private:
+@@ -5095,12 +5388,19 @@ private:
          // yield to the queue, so we can still handle metrics tasks while decoding
          // note: the sync is done here too, so that the wait is also covered by the yield
          int ret = 0;

@@ -4561,7 +4561,7 @@ index 000000000..ae0ebbc1b
 +// can call it before the KV buft lands.
 +bool   ggml_cuda_vmm_region_selftest(int device);
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 5ecdb5a9a..f7b1654cc 100644
+index a8f2f0da4..68460694f 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
 @@ -560,7 +560,12 @@ static ggml_cuda_device_info ggml_cuda_init() {
@@ -4578,7 +4578,7 @@ index 5ecdb5a9a..f7b1654cc 100644
          CUdevice device;
          CU_CHECK(cuDeviceGet(&device, physical_id));
          CU_CHECK(cuDeviceGetAttribute(&device_vmm, CU_DEVICE_ATTRIBUTE_VIRTUAL_MEMORY_MANAGEMENT_SUPPORTED, device));
-@@ -3143,11 +3148,39 @@ static void ggml_backend_cuda_free(ggml_backend_t backend) {
+@@ -3025,11 +3030,39 @@ static void ggml_backend_cuda_free(ggml_backend_t backend) {
      delete backend;
  }
  
@@ -4619,7 +4619,7 @@ index 5ecdb5a9a..f7b1654cc 100644
  
      CUDA_CHECK(cudaMemcpyAsync((char *) tensor->data + offset, data, size, cudaMemcpyHostToDevice, cuda_ctx->stream()));
  }
-@@ -3156,7 +3189,24 @@ static void ggml_backend_cuda_get_tensor_async(ggml_backend_t backend, const ggm
+@@ -3038,7 +3071,24 @@ static void ggml_backend_cuda_get_tensor_async(ggml_backend_t backend, const ggm
      ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
      ggml_backend_buffer_t buf = tensor->view_src ? tensor->view_src->buffer : tensor->buffer;
  
@@ -4645,7 +4645,7 @@ index 5ecdb5a9a..f7b1654cc 100644
  
      CUDA_CHECK(cudaMemcpyAsync(data, (const char *) tensor->data + offset, size, cudaMemcpyDeviceToHost, cuda_ctx->stream()));
  }
-@@ -3166,7 +3216,27 @@ static void ggml_backend_cuda_set_tensor_2d_async(ggml_backend_t backend, struct
+@@ -3048,7 +3098,27 @@ static void ggml_backend_cuda_set_tensor_2d_async(ggml_backend_t backend, struct
      ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
      ggml_backend_buffer_t buf = tensor->view_src ? tensor->view_src->buffer : tensor->buffer;
  
@@ -4674,7 +4674,7 @@ index 5ecdb5a9a..f7b1654cc 100644
  
      ggml_cuda_set_device(cuda_ctx->device);
  
-@@ -3254,7 +3324,17 @@ static void ggml_backend_cuda_get_tensor_2d_async(ggml_backend_t backend, const
+@@ -3136,7 +3206,17 @@ static void ggml_backend_cuda_get_tensor_2d_async(ggml_backend_t backend, const
      ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
      ggml_backend_buffer_t buf = tensor->view_src ? tensor->view_src->buffer : tensor->buffer;
  
@@ -4693,7 +4693,7 @@ index 5ecdb5a9a..f7b1654cc 100644
  
      // wip/kv-residency (TODO #118): a KV region buffer is a CUDA buffer too (`ggml_backend_buft_is_cuda`, the
      // same function-pointer identity the scheduler gates on), and its VA is a plain device pointer -- the
-@@ -5919,6 +5999,21 @@ ggml_backend_t ggml_backend_cuda_init(int device) {
+@@ -5638,6 +5718,21 @@ ggml_backend_t ggml_backend_cuda_init(int device) {
          return nullptr;
      }
  
@@ -4946,7 +4946,7 @@ index fe4e53978..8baf80764 100644
  
 diff --git a/src/llama-kv-region.cpp b/src/llama-kv-region.cpp
 new file mode 100644
-index 000000000..15965c75b
+index 000000000..d5c7d36a0
 --- /dev/null
 +++ b/src/llama-kv-region.cpp
 @@ -0,0 +1,744 @@
@@ -5521,7 +5521,7 @@ index 000000000..15965c75b
 +                           "linear in how far a request outgrows the window, so judge W against the depth you "
 +                           "actually run; a card that reads its host aperture below its DMA link scales it up "
 +                           "from there.  %s  Unset LLAMA_KV_RESIDENT_CELLS or LLAMA_KV_REGION to keep the KV "
-+                           "fully resident.%s\n",
++                           "fully resident.%s%s\n",
 +                           __func__, w_eff, kv_size,
 +                           (double) cell_all / 1024.0, n_stream > 1 ? ", per stream" : "",
 +                           spill_mib,

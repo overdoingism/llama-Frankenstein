@@ -266,7 +266,7 @@ index 000000000..07cb9def0
 +        slot_next = (slot_next + 1) % (int32_t) slots.size();
 +    }
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 9940475fe..b7d12e5ef 100644
+index 0fa07ec29..9a6fda2f7 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
 @@ -1280,6 +1280,8 @@ private:
@@ -278,7 +278,7 @@ index 9940475fe..b7d12e5ef 100644
      std::unique_ptr<server_prompt_cache> prompt_cache;
  
  #include "server-context-own-switches.inc" // LLAMA_SERVER_KV_ADMIT(_RESERVE) / _KV_FULL_STOP / _LAZY_IDLE_SLOTS / _PARK_IDLE_SLOTS / _CKPT_REUSE
-@@ -2097,6 +2099,36 @@ private:
+@@ -2098,6 +2100,36 @@ private:
          SRV_INF("initializing, n_slots = %d, n_ctx_slot = %d, kv_unified = '%s'\n",
                  params_base.n_parallel, n_ctx_slot(), params_base.kv_unified ? "true" : "false");
  
@@ -315,7 +315,7 @@ index 9940475fe..b7d12e5ef 100644
          // initialize slots
          for (int i = 0; i < params_base.n_parallel; i++) {
              slots.emplace_back();
-@@ -2621,6 +2653,8 @@ private:
+@@ -2622,6 +2654,8 @@ private:
          }
      }
  
@@ -324,7 +324,7 @@ index 9940475fe..b7d12e5ef 100644
      // save idle slots (except id_slot_keep) to the prompt cache; with a unified KV cache, also clear them
      void cache_idle_slots(int32_t id_slot_keep = -1) {
          if (!params_base.cache_idle_slots) {
-@@ -5156,6 +5190,27 @@ private:
+@@ -5157,6 +5191,27 @@ private:
  
                  metrics_flush_idle();
  
@@ -352,7 +352,7 @@ index 9940475fe..b7d12e5ef 100644
                  return; // skip further processing
  
              } else {
-@@ -5346,6 +5401,8 @@ private:
+@@ -5347,6 +5402,8 @@ private:
          });
      }
  
@@ -361,7 +361,7 @@ index 9940475fe..b7d12e5ef 100644
      void pre_decode() {
          start_waiting_slots();
          // the recomputed tokens of a paused request are decoded by now, it goes on where it was
-@@ -5433,6 +5490,8 @@ private:
+@@ -5434,6 +5491,8 @@ private:
              }
          });
  
@@ -370,7 +370,7 @@ index 9940475fe..b7d12e5ef 100644
          // start populating the batch for this iteration
          batch.clear();
          batch_pp_tail = false;
-@@ -5606,6 +5665,37 @@ private:
+@@ -5607,6 +5666,37 @@ private:
          auto & alora_scale       = batch.alora_scale;
          auto & alora_disabled_id = batch.alora_disabled_id;
  
@@ -408,7 +408,7 @@ index 9940475fe..b7d12e5ef 100644
          // next, batch any pending prompts without exceeding n_batch
          if (params_base.cont_batching || batch.size() == 0) {
              bool add_ok = true; // false means the batch is full, skip remaining slots
-@@ -6244,6 +6334,9 @@ private:
+@@ -6245,6 +6335,9 @@ private:
                      // the number of tokens added to the batch for the current slot
                      const auto n_tokens_cur = batch.size() - n_tokens_prev;
  

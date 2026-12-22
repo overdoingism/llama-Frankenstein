@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 00e3f03fe..7970d4fcf 100644
+index 0ae900d5b..6b1a5ff5b 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -2033,6 +2033,11 @@ static int64_t ggml_cuda_kv_available_ram_bytes() {
+@@ -1915,6 +1915,11 @@ static int64_t ggml_cuda_kv_available_ram_bytes() {
      fclose(f);
      return kb > 0 ? kb * 1024 : -1;
  }

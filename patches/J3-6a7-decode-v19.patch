@@ -3956,10 +3956,10 @@ index 9bb394b78..e99658f1f 100644
      ggml_backend_cuda_context & ctx,
 diff --git a/ggml/src/ggml-cuda/mmvk.cu b/ggml/src/ggml-cuda/mmvk.cu
 new file mode 100644
-index 000000000..166bd7b48
+index 000000000..70e9cb7d0
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/mmvk.cu
-@@ -0,0 +1,550 @@
+@@ -0,0 +1,554 @@
 +// mmvk computes Q4_K / Q5_K / Q6_K / IQ4_XS through upstream's 32-value MMVQ dot products (vecdotq.cuh, mmvk_up_dot); on
 +// RDNA4 their dense forms, written for multi-row, multi-column verify kernels.  These opt-ins act on this file's device
 +// code only: MMVQ (mmvq.cu) keeps its own default.  Q8_0 goes through the same upstream dot product at MMVQ's own VDR,
@@ -3980,6 +3980,9 @@ index 000000000..166bd7b48
 +#include <cstring>
 +#include <unordered_set>
 +#include "q8-key.cuh"
++
++// fattn-own.cu: the flash-attention band for low-GQA F16 caches takes the verify widths only while drafts are verified.
++void ggml_cuda_fattn_set_speculative(bool on);
 +
 +namespace {
 +
@@ -4418,6 +4421,7 @@ index 000000000..166bd7b48
 +const char * ggml_cuda_mmvk_set_speculative(const bool on) {
 +    mmvk_speculative.store(on, std::memory_order_relaxed);
 +    const int m = mmvk_mode();
++    ggml_cuda_fattn_set_speculative(on);
 +    if (m == 0) {
 +        return nullptr;
 +    }
@@ -4558,12 +4562,14 @@ index 000000000..f7d9656b2
 +                                const int * counts, int cap, int ncols, float * vals, cudaStream_t stream);
 diff --git a/ggml/src/ggml-cuda/mmvq-ksplit-body.inc b/ggml/src/ggml-cuda/mmvq-ksplit-body.inc
 new file mode 100644
-index 000000000..fadc818b6
+index 000000000..28148ac03
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/mmvq-ksplit-body.inc
-@@ -0,0 +1,357 @@
+@@ -0,0 +1,445 @@
 +// Code copied or modified from rdna-boosts r453 (tag v18-8e821c729-r453,
 +// https://github.com/stew675/llama-cpp-rdna-boosts), MIT License, Copyright (c) 2026 stew675 and the rdna-boosts contributors.
++// The RDNA4 IQ3_S branch (the iq3s_grid copy in LDS and the weights decoded once for every column) is copied from rdna-boosts
++// r583 (tag v20-6a72ead81-r583), same license.
 +// The body of mul_mat_vec_q_ksplit (mmvq.cu), also the body of mul_mat_vec_q_ksplit_body for the mixed-type row
 +// concat.  It is included into both rather than having the kernel call the device function: inlined as a function,
 +// the body compiles differently in the multi-column kernels (gfx1201: fewer VGPRs, longer code), which cost 6-7 %
@@ -4585,6 +4591,16 @@ index 000000000..fadc818b6
 +    constexpr vec_dot_q_cuda_t vec_dot_q_cuda = get_vec_dot_q_cuda(type);
 +
 +    const     int tid = warp_size*threadIdx.y + threadIdx.x;
++#if defined(RDNA4)
++    __shared__ uint32_t iq3s_grid_sh[type == GGML_TYPE_IQ3_S ? 512 : 1];
++    if constexpr (type == GGML_TYPE_IQ3_S) {
++#pragma unroll
++        for (int g_idx = tid; g_idx < 512; g_idx += nwarps * warp_size) {
++            iq3s_grid_sh[g_idx] = iq3s_grid[g_idx];
++        }
++        __syncthreads();
++    }
++#endif
 +    // nrows_loop > 0 (row_loop types only): a smaller grid walks the rows, block b taking row group b, b + gridDim.x, ...
 +    // (groups of rows_per_cuda_block rows; see GGML_MMVQ_RDNA4_DECODE_GRID). Each row is still one warp's unchanged dot
 +    // product. For every other
@@ -4742,6 +4758,81 @@ index 000000000..fadc818b6
 +        }
 +#endif
 +
++#if defined(RDNA4)
++        if constexpr (type == GGML_TYPE_IQ3_S) {
++#pragma unroll
++            for (int i = 0; i < rows_per_cuda_block; ++i) {
++                const block_iq3_s * bq3 = (const block_iq3_s *) vx + (kbx_offset + i*stride_row_x + kbx);
++                const int2      qs_packed = make_int2(get_int_b2(bq3->qs, kqs + 0), get_int_b2(bq3->qs, kqs + 1));
++                const uint8_t * qs        = (const uint8_t *) &qs_packed;
++                const int       qh        = bq3->qh[kqs/2];
++                const int       signs_packed_32 = get_int_b2(bq3->signs, kqs/2);
++                const uint8_t * signs_packed_8  = (const uint8_t *) &signs_packed_32;
++
++                int w[8];
++#pragma unroll
++                for (int l0 = 0; l0 < 8; l0 += 2) {
++                    const uint32_t g0 = iq3s_grid_sh[qs[l0 + 0] | ((qh << (8 - l0)) & 0x100)];
++                    const uint32_t g1 = iq3s_grid_sh[qs[l0 + 1] | ((qh << (7 - l0)) & 0x100)];
++                    w[l0 + 0] = apply_ksigns(g0, signs_packed_8[l0/2], 0);
++                    w[l0 + 1] = apply_ksigns(g1, signs_packed_8[l0/2], 4);
++                }
++                const int   scale_i = 1 + 2*((bq3->scales[kqs/4] >> ((kqs << 1) & 0x04)) & 0x0F);
++                const float d_w     = __half2float(bq3->d);
++
++#pragma unroll
++                for (int j = 0; j < ncols_dst; ++j) {
++                    const block_q8_1 * bq8 = &y[j*stride_col_y + kby + kqs/2];
++                    int sumi = 0;
++#pragma unroll
++                    for (int l0 = 0; l0 < 8; ++l0) {
++                        const int u = get_int_b4(bq8->qs, l0);
++                        sumi = ggml_cuda_dp4a(w[l0], u, sumi);
++                    }
++                    sumi = ggml_cuda_mul_small(sumi, scale_i);
++                    const float d = d_w * __low2float(bq8->ds);
++                    tmp[j][i] += d * sumi;
++                }
++
++                if constexpr (has_fusion) {
++                    if (use_gate) {
++                        const block_iq3_s * bg3 = (const block_iq3_s *) vgate + (kbx_offset + i*stride_row_x + kbx);
++                        const int2      gqs_packed = make_int2(get_int_b2(bg3->qs, kqs + 0), get_int_b2(bg3->qs, kqs + 1));
++                        const uint8_t * gqs        = (const uint8_t *) &gqs_packed;
++                        const int       gqh        = bg3->qh[kqs/2];
++                        const int       gsigns_32  = get_int_b2(bg3->signs, kqs/2);
++                        const uint8_t * gsigns_8   = (const uint8_t *) &gsigns_32;
++
++                        int wg[8];
++#pragma unroll
++                        for (int l0 = 0; l0 < 8; l0 += 2) {
++                            const uint32_t g0 = iq3s_grid_sh[gqs[l0 + 0] | ((gqh << (8 - l0)) & 0x100)];
++                            const uint32_t g1 = iq3s_grid_sh[gqs[l0 + 1] | ((gqh << (7 - l0)) & 0x100)];
++                            wg[l0 + 0] = apply_ksigns(g0, gsigns_8[l0/2], 0);
++                            wg[l0 + 1] = apply_ksigns(g1, gsigns_8[l0/2], 4);
++                        }
++                        const int   gscale_i = 1 + 2*((bg3->scales[kqs/4] >> ((kqs << 1) & 0x04)) & 0x0F);
++                        const float gd_w     = __half2float(bg3->d);
++
++#pragma unroll
++                        for (int j = 0; j < ncols_dst; ++j) {
++                            const block_q8_1 * bq8 = &y[j*stride_col_y + kby + kqs/2];
++                            int sumi = 0;
++#pragma unroll
++                            for (int l0 = 0; l0 < 8; ++l0) {
++                                const int u = get_int_b4(bq8->qs, l0);
++                                sumi = ggml_cuda_dp4a(wg[l0], u, sumi);
++                            }
++                            sumi = ggml_cuda_mul_small(sumi, gscale_i);
++                            const float d = gd_w * __low2float(bq8->ds);
++                            tmp_gate[j][i] += d * sumi;
++                        }
++                    }
++                }
++            }
++        } else
++#endif
++        {
 +#pragma unroll
 +        for (int j = 0; j < ncols_dst; ++j) {
 +#pragma unroll
@@ -4755,6 +4846,7 @@ index 000000000..fadc818b6
 +                    }
 +                }
 +            }
++        }
 +        }
 +    }
 +
@@ -10965,6 +11057,22 @@ index 6b8e84e25..a577e2d89 100644
  
  test_group test_op_group(ggml_op op);
  
+diff --git a/tests/test-backend-ops/fusion.cpp b/tests/test-backend-ops/fusion.cpp
+index 840154345..f96604ccd 100644
+--- a/tests/test-backend-ops/fusion.cpp
++++ b/tests/test-backend-ops/fusion.cpp
+@@ -4781,6 +4781,11 @@ void add_eval_cases_fusion(std::vector<std::unique_ptr<test_case>> & test_cases)
+     test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_Q6_K,   GGML_GLU_OP_SWIGLU_OAI,   150, 40960, 256, false, 1, 1, false, false, true, false, { 1, 1 }));
+     test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_Q8_0,   GGML_GLU_OP_SWIGLU_CLAMP, 150,  6912, 256, false, 1, 1, false, false, true, false, { 2, 3 }));
+     test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_IQ4_XS, GGML_GLU_OP_SWIGLU,       150, 40960, 512, false, 1, 1, false, false, true, false, { 1, 1 }));
++    // RDNA4 IQ3_S MMVQ fast path (rdna-boosts r583): the up and gate matrices over every decode/verify width, and the bias case.
++    for (int64_t tokens = 1; tokens <= 8; ++tokens) {
++        test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_IQ3_S, GGML_GLU_OP_SWIGLU, tokens, 512, 256, false, 1, 1, false, false, true, false, { 1, 1 }));
++    }
++    test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_IQ3_S, GGML_GLU_OP_SWIGLU, 4, 512, 256, false, 1, 1, false, true, true, false, { 1, 1 }));
+     test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_NVFP4,  GGML_GLU_OP_SWIGLU,       150,  6912, 256, false, 1, 1, false, false, true, true,  { 2, 3 }));
+     // NVFP4 weight scale without gate/up: MMQ applies it in the write-back, the trailing bias add stays a separate node
+     test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_NVFP4,  GGML_GLU_OP_SWIGLU,       150,  2560, 256, false, 1, 1, false, false, false, true, { 1, 1 }));
 diff --git a/tests/test-backend-ops/other.cpp b/tests/test-backend-ops/other.cpp
 index 9c493971a..badddea2d 100644
 --- a/tests/test-backend-ops/other.cpp
@@ -11816,10 +11924,10 @@ index 000000000..d4b298ce8
 +    return n_fail ? 2 : 0;
 +}
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 4fd63bd28..31df94ca5 100644
+index c49622152..f637261f9 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -1554,6 +1554,22 @@ private:
+@@ -1555,6 +1555,22 @@ private:
                                          COMMON_SPECULATIVE_TYPE_DRAFT_MTP) != params_base.speculative.types.end();
          const bool has_spec = has_draft || spec_mtp;
  

@@ -7,13 +7,13 @@ Written with Claude (AI).
 
 The patches apply to official llama.cpp `6a72ead81`, in this order ([BUILD.md](BUILD.md)):
 
-- The seven J groups, in the order of inference, one patch each (`J<n>-6a7-<part>-v<version>.patch`): J1 attention v13,
-  J2 prefill v23, J3 decode v17, J4 sampling v4, J5 speculative v8, J6 step v19, J7 state v8.
+- The seven J groups, in the order of inference, one patch each (`J<n>-6a7-<part>-v<version>.patch`): J1 attention v15,
+  J2 prefill v24, J3 decode v19, J4 sampling v4, J5 speculative v8, J6 step v21, J7 state v8.
 - FW1 (`FW1-6a7-wmma-v8.1.patch`): K1's and M4's GEMMs on kernels from
   [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma).
-- C0001, C0002, C0004, C0006, C0007 (`C000<n>-6a7-<part>-v1.patch`): defaults and two checks.
+- C0001, C0002, C0004, C0006, C0007, C0008 (`C000<n>-6a7-<part>-v1.patch`): defaults and three checks.
 - G1-G6 (`G<n>-6a7-<part>-v<version>.patch`): parts outside the inference steps: G1 model-scan v1, G2 tool-text v1, G3
-  windows-wddm v2, G4 multi-gpu v1, G5 server-scheduling v1, G6 kv-window v1.
+  windows-wddm v2, G4 multi-gpu v1, G5 server-scheduling v1, G6 kv-window v2.
 - RB, the rdna-boosts code the groups build on, is no longer a patch of its own: each part is in the group it belongs to
   ([below](#rb-the-rdna-boosts-code)).
 
@@ -137,7 +137,8 @@ FlashAttention instance files in `fattn-own-instances/` are written by its gener
 whose header says so.  It includes rdna-boosts r457's fix for
 [issue #418](https://github.com/stew675/llama-cpp-rdna-boosts/issues/418): the recurrent state's fill, in-place move and
 extra-state copy are emitted only when they have rows, and the row ids are not set when no node reads them
-(`LLAMA_RS_KEEP_EMPTY_COPY=1` restores the constant-shape graph).
+(`LLAMA_RS_KEEP_EMPTY_COPY=1` restores the constant-shape graph), and rdna-boosts r583's IQ3_S path of the RDNA4 k-split
+matvec ([issue #596](https://github.com/stew675/llama-cpp-rdna-boosts/issues/596), in J3).
 
 What it keeps, for dense models on RDNA4: its attention kernels (the decode / verify band, the KQ block table, the tile and
 WMMA paths), its Gated DeltaNet fusions (the gate / beta chains, the state and convolution-state gathers, the snapshot
@@ -195,6 +196,7 @@ The KV cache of the full-attention layers and every kernel that reads it, for pr
 | own KV store | the K / V cache rows written in the kernel that applies the norm and RoPE (and the Hadamard rotation), for decode / verify blocks and prefill waves; Q / K pairs in one launch; the `q8_0` / `q8_0r` row writes; their graph matching.  Our own code in place of RB's kernels (the same bits as theirs); off, official llama.cpp's paths run | `FRANK_OWN_KVW` (on) | speed |
 | masked KV groups skipped | the decode / verify band skips the KV groups every row masks (the other slots' cells of a unified cache) | `FRANK_FA_BAND_SKIP` (on) | speed |
 | head 128 in the band | 128-dim heads (5-7 query heads per KV head folded to 8) run in the decode / verify band once the KV cells times the passes it saves reach a threshold | `FRANK_FA_BAND_WMMA_H128` (auto), `FRANK_FA_BAND_H128_MIN_WORK` (20000) | speed/diff |
+| low GQA in the band | 128-dim heads with 1-4 or 8 query heads per KV head and an f16 cache run in the decode / verify band while the server does speculative decoding, for verify batches of at least 6 rows (4 from 12288 cells) once the cache holds 4096 cells: the tile kernel's time grows with every row of a verify batch, the band's one block does not; narrower batches, plain decode and shorter caches keep the tile kernel, which is faster there | `FRANK_FA_BAND_LOWGQA` (auto), `FRANK_FA_BAND_LOWGQA_MIN_KV` (4096), `_MIN_W` (6), `_MIN_W_LONG` (4) | speed/diff |
 | derived mask reused | a hybrid model's graph that reads the derived KQ mask is reused as a plain model's is, instead of being rebuilt for every batch of more than 8 tokens | `FRANK_KQ_MASK_DERIVED_REUSE` (on) | speed |
 
 J1's flash-attention entry (the `q8_0r` kernel, F8, the op on f16 copies of a `q8_0r` cache) and the shared KV-group
@@ -295,6 +297,7 @@ Batches of 1-16 tokens apart from attention.
 | int2 draft head | the DFlash2 draft model's output layer is scored from a resident int2 copy of its weight (asymmetric, 64 values per group); the best 512 of each column are recomputed through mmvk, bit for bit as the plain path computes them, and the rest are set to -inf.  When the true top 16 is not among the 512, only that draft changes, never the verified output.  About 2% less time per step and 0.4 GiB more VRAM (outside `--fit`; if it cannot be allocated the plain path stays).  On with one RDNA4 GPU | `FRANK_HEAD_INT2` (on) | speed |
 | own small kernels | the Q8_1 activation cache, an RMS norm writing the next matmul's Q8_1 rows (with its residual ADD), gated products (UNARY × MUL; from v11 no longer a GLU) and gated norms writing Q8_1, the Gated DeltaNet gate / beta pair, the prefill's narrow-row norm.  Our own code in place of RB's, with the same bits | `FRANK_OWN_FUSE` (on) | speed |
 | k-split verify tail | the k-split matvec of a verify batch sums its partial results by halving, all rows at once | — | speed |
+| IQ3_S in the k-split matvec | on RDNA4 each block copies the 512-entry IQ3_S grid to LDS once, and each weight block is decoded once (grid lookup and signs) for every token of the batch and for the fused gate matrix, instead of once per token; the dot products are those of `vec_dot_iq3_s_q8_1` in the same order, so the output is the same bit for bit (rdna-boosts r583) | — | speed |
 | moved recurrent cells | a recurrent cell moved within or out of a batch keeps its rollback snapshot and bound | `FRANK_RS_MOVED_OUT_ROLLBACK` (on) | fix |
 | Q8_1 correction sums | the fused kernels that write Q8_1 rows store the scale times the sum of the rounded values, as `quantize_q8_1` does (official llama.cpp #31247; RB's kernels too) | — | fix |
 | Q8_1 cache key | the activation cache takes only views at their source's own address, so two offset views of one tensor no longer share an entry | — | fix |
@@ -304,7 +307,7 @@ verification above reads; J3 restores them, with the slot order built once per g
 same windows upstream with the order built per layer; J3 keeps its own (the same values, three graph nodes fewer per
 convolution layer).
 
-- Code: rdna-boosts (MIT): the grid-stall padding helper.  llama.cpp (MIT): mmvk's K-quant and IQ4_XS block dot products (`vec_dot_q4_K_q8_1` and its siblings in `vecdotq.cuh`, called as they are from v6).
+- Code: rdna-boosts (MIT): the grid-stall padding helper; the IQ3_S path of the k-split matvec (r583).  llama.cpp (MIT): mmvk's K-quant and IQ4_XS block dot products (`vec_dot_q4_K_q8_1` and its siblings in `vecdotq.cuh`, called as they are from v6).
 - References: A. Gray, C. Gottbrath, R. Olson,
   S. Prasanna, "Deploying Deep Neural Networks with NVIDIA TensorRT", NVIDIA Technical Blog, 2017-04-02 (horizontal layer fusion:
   layers that read one input combined).  J. Wang, D. Paliotta, A. May, A. M. Rush, T. Dao, "The Mamba in the Llama:
@@ -380,6 +383,8 @@ measured with separate buffers.
   runtime).  Built on: Alan Gray, "Optimizing
   llama.cpp AI Inference with CUDA Graphs", NVIDIA Technical Blog, 2024-08-07 (llama.cpp's graphs, which the loop's steps
   replay).
+- Files: since v20 its mapped buffer type and the entry points llama reaches by proc address are in
+  `ggml-cuda-mapped-buft.inc` and `ggml-cuda-own-procs.inc`, which `ggml-cuda.cu` includes where that code stood (unchanged).
 
 ## J7 state between requests
 
@@ -444,10 +449,10 @@ the memory pool on Qwen3.8-27B.  `FRANK_KQ_BLAS_EXT_CHECK=1` compares every new 
   Parallel Inference on Large Language Models", arXiv:2408.11743 (2024) (weights reshuffled so that tiles lie contiguously
   in memory and load straight into the matrix instructions' register layout).
 
-## C0001, C0002, C0004, C0006 and C0007 defaults and two checks
+## C0001, C0002, C0004, C0006, C0007 and C0008 defaults and three checks
 
-Small changes to code that is not ours: three defaults set to the values the measurements above use, and two checks.
-`FRANK_ALL=0` keeps RB's or official llama.cpp's behavior for all but C0006; a value set for the variable itself still
+Small changes to code that is not ours: three defaults set to the values the measurements above use, and three checks.
+`FRANK_ALL=0` keeps RB's or official llama.cpp's behavior for all but C0006 and C0008; a value set for the variable itself still
 wins.
 
 | patch | what | switch | type |
@@ -457,6 +462,7 @@ wins.
 | C0004 | a request to continue an empty final assistant message is rejected with 400, as one with tool calls already is: the prompt would otherwise end after the previous turn with no assistant header, and some models (Qwen4-35B-A3B) then end at once | none (`FRANK_ALL=0`: rendered as upstream) | fix |
 | C0006 | official llama.cpp's memory-range check of a fusion window also checks a leaf in the compute buffer (a scheduler copy of a host weight under op offload), whose memory may already belong to a later node's output, as RB's own check did; a weight leaf is skipped as before (rdna-boosts issue #287) | none | fix |
 | C0007 | official llama.cpp's room in the compute buffer for the Q8_1 rows an RMS norm times its weight writes (its #34122) is not reserved: this repo's fused kernels write those rows, so the compute buffer is laid out as before | `GGML_CUDA_CONVERT_SCRATCH` (`0` here; `FRANK_ALL=0`: `1`) | memory |
+| C0008 | official llama.cpp fuses a chain of ADD (or MUL) nodes into one kernel that reads every operand and writes the last node's output; an operand whose memory partly overlaps that output (the allocator gave a finished operand's range to the last node) is a read / write race, so such a chain is left unfused, checked with official llama.cpp's `ggml_cuda_check_fusion_memory_ranges`.  A chain whose first input is the output itself (in place) stays fused: each element is read before it is written.  The race was found and fixed in rdna-boosts r579, whose fix also leaves the in-place chain unfused | none | fix |
 
 ## G1 the model scan
 
@@ -518,7 +524,7 @@ layer ahead (`LLAMA_KV_REGION`, `--kv-window`, `LLAMA_KV_STAGE`, `LLAMA_KV_SPILL
 it measures to cost the spill, and `--fit`'s estimate of the prefill staging.  Its switches are rdna-boosts':
 [SWITCHES-RB.md](SWITCHES-RB.md#kv-cache).  Type: memory.
 
-- Code: rdna-boosts (MIT).
+- Code: rdna-boosts (MIT).  Since v2 its windowed-KV notice also prints the note it is passed when a RAM budget widened the window.
 
 ## Thanks
 

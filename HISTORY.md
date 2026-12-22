@@ -3,6 +3,44 @@
 Every update of this repository, newest first.  The short table is in the [README](README.md#history).  Written with
 Claude (AI).
 
+## 2026-12-22: C0008, IQ3_S weights decoded once per batch, low-GQA attention in the band
+
+Version `2026122216`.  Twenty patch files: C0008 is new; J1 v15, J2 v24, J3 v19, J6 v21 and G6 v2 change; the others are the
+same (some of them with other line numbers).  The tree checks in [BUILD.md](BUILD.md#checkpoints) are new.
+
+- **C0008** (new, [STRUCTURE.md](STRUCTURE.md#c0001-c0002-c0004-c0006-c0007-and-c0008-defaults-and-three-checks)):
+  official llama.cpp fuses a chain of ADD (or MUL) nodes into one kernel that reads every operand and writes the last
+  node's output.  When an operand's memory partly overlaps that output, the kernel reads what it is writing; such a chain
+  is now left unfused.  A chain whose first input is the output itself (in place) stays fused, since each element is read
+  before it is written.  The race was found and fixed in rdna-boosts r579; its fix also leaves the in-place chain unfused.
+- **J1 v15**: models with 128-dim heads, 1-4 or 8 query heads per KV head and an f16 KV cache (Mistral-7B, phi-4,
+  Llama-3-8B, Qwen3-32B and the like) verify drafts in the decode / verify band while llama-server does speculative
+  decoding, for verify batches of at least 6 tokens (4 from 12288 tokens of context) once the cache holds 4096 tokens
+  (`FRANK_FA_BAND_LOWGQA`, [SWITCHES.md](SWITCHES.md)).  The tile kernel they stayed on, so that decode and verify share one
+  kernel, takes longer with every row of a verify batch; the band's one block does not, but it is slower for one to three
+  rows and below 4096 tokens, so those keep the tile kernel (a token's result can now depend on how many draft tokens were
+  verified with it).  On gfx1201, f16 KV, `llama-bench` with 8 tokens a step: 1.04-1.07 times the tile kernel's speed at
+  4096 tokens of context, 1.20-1.31 times at 16384, Mistral-7B 1.40 and phi-4 1.55 times at 32768.  In llama-server with
+  n-gram drafts (chat, copying and code edits, 1K-16K tokens): never slower than the tile kernel, and where drafts hit
+  most steps 1-6 % faster for Mistral-7B and 3-11 % for phi-4.  Other sums than the tile
+  kernel's, within the noise of the prefill's summation order (Mistral-7B, KL divergence against the tile kernel); the
+  widths 1-8 still give the same bits.
+- **J3 v19**: J3 passes the speculative-decoding call on to J1's band.  And on RDNA4 the k-split matvec decodes each
+  IQ3_S weight block once (the grid in LDS) for every token of the batch and for the fused gate matrix, from rdna-boosts r583
+  ([issue #596](https://github.com/stew675/llama-cpp-rdna-boosts/issues/596)).  The dot products are those of
+  `vec_dot_iq3_s_q8_1` in the same order: the output is the same bit for bit.  It helps models with IQ3_S weights; the
+  Q4_K_XL model these pages measure has one such tensor.
+- **J6 v21**: `FRANK_SHARE_COMPUTE_BUFFERS=1` no longer shares the compute buffers while the GPU-resident loop runs (the
+  draft's and the target's graphs overwrote each other there; see [SWITCHES.md](SWITCHES.md)); new A / B switch
+  `FRANK_GDN_OFFICIAL_FUSE` (off).
+- **J1 (v14 in v15), J2 v24, G6 v2, J6 (v20 in v21)**: what they do does not change.  J1 and J2 no longer call functions official llama.cpp
+  marks deprecated (J2's prompt-tail measurement builds its batch with `llama_batch_ext` / `llama_process`); G6's notice of
+  a windowed KV cache now prints the note it was always passed when a RAM budget widened the window; J6's mapped buffer
+  type and its entry points reached by proc address moved from `ggml-cuda.cu` into `ggml-cuda-mapped-buft.inc` and
+  `ggml-cuda-own-procs.inc`, unchanged.  The build prints no compiler warnings from these patches any more (it printed six).
+- Checked: the 22-request smoke test gives the same output as before, bit for bit; `test-backend-ops` passes the new
+  IQ3_S cases (widths 1-8 and a bias case); `test-llama-archs` passes all 456 cases.
+
 ## 2026-12-22: The two reduction-order switches
 
 [SWITCHES-RB.md](SWITCHES-RB.md): the row of `GGML_CUDA_RMS_NORM_VEC` still had rdna-boosts' own words (a prefill gain and
@@ -220,7 +258,7 @@ before.  A major update: the first group for MoE models, and Qwen4-35B-A3B in [P
   about 3 % per step); with n-gram drafts alone or no draft model it stays off as well.  `FRANK_STEP_LOOP=1` still
   forces it.
 - C0001-C0004, new: three defaults of code that is not ours set to the values the measurements use, and one server check
-  ([STRUCTURE.md](STRUCTURE.md#c0001-c0002-c0004-c0006-and-c0007-defaults-and-two-checks)).  C0001: ROCm's `HSA_USERPTR_FOR_PAGED_MEM=0` on
+  ([STRUCTURE.md](STRUCTURE.md#c0001-c0002-c0004-c0006-c0007-and-c0008-defaults-and-three-checks)).  C0001: ROCm's `HSA_USERPTR_FOR_PAGED_MEM=0` on
   Linux, so the README's command no longer sets it.  C0002: the HIP compute-buffer margin 5 % (rdna-boosts: 10 %).  C0003:
   llama-server's prefill duty off (rdna-boosts: 16).  C0004: a request to continue an empty final assistant message gets 400;
   upstream rendered it with no assistant header, and Qwen4-35B-A3B then ended its answer at the first token.  `FRANK_ALL=0`

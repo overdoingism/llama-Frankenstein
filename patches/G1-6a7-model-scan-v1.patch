@@ -2267,10 +2267,10 @@ index adc488a7a..9057b7f8d 100644
  | `--override-kv KEY=TYPE:VALUE,...` | advanced option to override model metadata by key. to specify multiple overrides, either use comma-separated values.<br/>types: int, float, bool, str. example: --override-kv tokenizer.ggml.add_bos_token=bool:false,tokenizer.ggml.add_eos_token=bool:false |
  | `--op-offload, --no-op-offload` | whether to offload host tensor operations to device (default: true) |
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 55c034592..b9fe60bf3 100644
+index 068fa689c..3078df64c 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -1817,6 +1817,7 @@ private:
+@@ -1818,6 +1818,7 @@ private:
              mparams.image_min_tokens = params_base.image_min_tokens;
              mparams.image_max_tokens = params_base.image_max_tokens;
              mparams.batch_max_tokens = params_base.mtmd_batch_max_tokens;
@@ -2278,7 +2278,7 @@ index 55c034592..b9fe60bf3 100644
              mparams.media_marker     = media_marker.c_str();
              // progress callback
              mparams.progress_callback           = load_progress_callback;
-@@ -2394,7 +2395,7 @@ private:
+@@ -2395,7 +2396,7 @@ private:
              bool enable_thinking = false;
  
              try {
@@ -2287,7 +2287,7 @@ index 55c034592..b9fe60bf3 100644
  
                  SRV_TRC("%s: chat template, example_format: '%s'\n", __func__,
                      common_chat_format_example(chat_templates.get(), params_base.use_jinja, params_base.default_template_kwargs).c_str());
-@@ -2405,8 +2406,13 @@ private:
+@@ -2406,8 +2407,13 @@ private:
                  const bool template_supports_thinking = params_base.use_jinja && common_chat_templates_support_enable_thinking(chat_templates.get());
                  enable_thinking = params_base.enable_reasoning != 0 && template_supports_thinking;
                  SRV_TRC("%s: chat template, thinking = %d\n", __func__, enable_thinking);

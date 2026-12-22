@@ -5036,7 +5036,7 @@ index 000000000..4b1c31805
 +           (n_ranks >= 4 && ne < 262144);
 +}
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 7970d4fcf..5ecdb5a9a 100644
+index 6b1a5ff5b..a8f2f0da4 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
 @@ -704,7 +704,14 @@ static ggml_cuda_device_info ggml_cuda_init() {
@@ -5100,7 +5100,7 @@ index 7970d4fcf..5ecdb5a9a 100644
  }
  
  static void ggml_backend_cuda_buffer_set_tensor_n(ggml_backend_buffer_t buffer, struct ggml_tensor * const * tensors, const void * const * data, const size_t * offsets, const size_t * sizes, size_t n_tensors) {
-@@ -2079,6 +2111,44 @@ struct ggml_backend_cuda_comm_context {
+@@ -1961,6 +1993,44 @@ struct ggml_backend_cuda_comm_context {
          return world_size > 0 ? (size_t) world_size : backends.size();
      }
  
@@ -5145,7 +5145,7 @@ index 7970d4fcf..5ecdb5a9a 100644
  #ifdef GGML_USE_NCCL
      std::vector<ncclComm_t>     comms;
  #endif // GGML_USE_NCCL
-@@ -2104,7 +2174,11 @@ struct ggml_backend_cuda_comm_context {
+@@ -1986,7 +2056,11 @@ struct ggml_backend_cuda_comm_context {
          for (auto & p : ce_old) { ggml_cuda_set_device(p.first); (void) cudaFree(p.second); (void) cudaGetLastError(); }
  #ifdef GGML_USE_NCCL
          for (ncclComm_t comm : comms) {
@@ -5158,7 +5158,7 @@ index 7970d4fcf..5ecdb5a9a 100644
          }
  #endif // GGML_USE_NCCL
          ggml_cuda_ar_pipeline_free(ar_pipeline);
-@@ -2114,6 +2188,8 @@ struct ggml_backend_cuda_comm_context {
+@@ -1996,6 +2070,8 @@ struct ggml_backend_cuda_comm_context {
  #include "ggml-cuda-comm-size.inc"
  
  #ifdef GGML_USE_NCCL
@@ -5167,7 +5167,7 @@ index 7970d4fcf..5ecdb5a9a 100644
  // AllReduce via NCCL. F32 tensors are reduced as FP32 if they are small and as BF16 if they are large
  // (bandwidth-bound), then converted back to FP32. F16 and BF16 tensors are reduced in their own type.
  static bool ggml_backend_cuda_comm_allreduce_nccl(
-@@ -2151,9 +2227,19 @@ static bool ggml_backend_cuda_comm_allreduce_nccl(
+@@ -2033,9 +2109,19 @@ static bool ggml_backend_cuda_comm_allreduce_nccl(
          GGML_ASSERT(ggml_is_contiguously_allocated(tensors[i]));
      }
  
@@ -5188,7 +5188,7 @@ index 7970d4fcf..5ecdb5a9a 100644
      if (type != GGML_TYPE_F32 || small) {
          for (size_t i = 0; i < n_backends; ++i) {
              if ((tensors[i]->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
-@@ -2162,12 +2248,18 @@ static bool ggml_backend_cuda_comm_allreduce_nccl(
+@@ -2044,12 +2130,18 @@ static bool ggml_backend_cuda_comm_allreduce_nccl(
                  CUDA_CHECK(cudaMemsetAsync(tensors[i]->data, 0, ggml_nbytes(tensors[i]), cuda_ctx->stream()));
              }
          }
@@ -5210,7 +5210,7 @@ index 7970d4fcf..5ecdb5a9a 100644
          return true;
      }
  
-@@ -2190,12 +2282,18 @@ static bool ggml_backend_cuda_comm_allreduce_nccl(
+@@ -2072,12 +2164,18 @@ static bool ggml_backend_cuda_comm_allreduce_nccl(
          CUDA_CHECK(cudaGetLastError());
      }
  
@@ -5232,7 +5232,7 @@ index 7970d4fcf..5ecdb5a9a 100644
  
      for (size_t i = 0; i < n_backends; ++i) {
          ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) comm_ctx->backends[i]->context;
-@@ -2296,7 +2394,10 @@ static void ggml_backend_cuda_comm_init_none(ggml_backend_cuda_comm_context * re
+@@ -2178,7 +2276,10 @@ static void ggml_backend_cuda_comm_init_none(ggml_backend_cuda_comm_context * re
      ret->try_allreduce = ggml_backend_cuda_comm_try_allreduce_butterfly;
  }
  
@@ -5244,7 +5244,7 @@ index 7970d4fcf..5ecdb5a9a 100644
      ret->ar_pipeline = ggml_cuda_ar_pipeline_init(ret->dev_ids.data(), ret->dev_ids.size());
      if (ret->ar_pipeline) {
          ret->try_allreduce = ggml_backend_cuda_comm_try_allreduce_internal;
-@@ -2305,47 +2406,55 @@ static void ggml_backend_cuda_comm_init_internal(ggml_backend_cuda_comm_context
+@@ -2187,47 +2288,55 @@ static void ggml_backend_cuda_comm_init_internal(ggml_backend_cuda_comm_context
  
      // Clear sticky CUDA error from the failed init.
      (void) cudaGetLastError();
@@ -5317,7 +5317,7 @@ index 7970d4fcf..5ecdb5a9a 100644
  static void * ggml_backend_cuda_comm_init(ggml_backend_t * backends, size_t n_backends) {
      for (size_t i = 0; i < n_backends; i++) {
          if (!ggml_backend_is_cuda(backends[i])) {
-@@ -2361,27 +2470,58 @@ static void * ggml_backend_cuda_comm_init(ggml_backend_t * backends, size_t n_ba
+@@ -2243,27 +2352,58 @@ static void * ggml_backend_cuda_comm_init(ggml_backend_t * backends, size_t n_ba
      }
  
      const char * env = getenv("GGML_CUDA_ALLREDUCE");
@@ -5388,7 +5388,7 @@ index 7970d4fcf..5ecdb5a9a 100644
      return ret;
  }
  
-@@ -2469,14 +2609,42 @@ static void * ggml_backend_cuda_comm_init_rank(ggml_backend_t backend, int rank,
+@@ -2351,14 +2491,42 @@ static void * ggml_backend_cuda_comm_init_rank(ggml_backend_t backend, int rank,
  }
  #endif // GGML_USE_NCCL
  
@@ -5433,7 +5433,7 @@ index 7970d4fcf..5ecdb5a9a 100644
  }
  
  // host buffer type
-@@ -2608,6 +2776,10 @@ bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct ggml_tens
+@@ -2490,6 +2658,10 @@ bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct ggml_tens
          case GGML_OP_DUP:
              ggml_cuda_dup(ctx, dst);
              break;
@@ -5444,7 +5444,7 @@ index 7970d4fcf..5ecdb5a9a 100644
          case GGML_OP_CPY:
              ggml_cuda_cpy(ctx, dst->src[0], dst->src[1]);
              break;
-@@ -2996,6 +3168,83 @@ static void ggml_backend_cuda_set_tensor_2d_async(ggml_backend_t backend, struct
+@@ -2878,6 +3050,83 @@ static void ggml_backend_cuda_set_tensor_2d_async(ggml_backend_t backend, struct
  
      GGML_ASSERT(buf->buft == ggml_backend_cuda_buffer_type(cuda_ctx->device) && "unsupported buffer type");
  
@@ -5528,7 +5528,7 @@ index 7970d4fcf..5ecdb5a9a 100644
      CUDA_CHECK(cudaMemcpy2DAsync(
          (char *) tensor->data + offset, stride_tensor, data, stride_data, size, n_copies, cudaMemcpyHostToDevice, cuda_ctx->stream()));
  }
-@@ -3007,8 +3256,26 @@ static void ggml_backend_cuda_get_tensor_2d_async(ggml_backend_t backend, const
+@@ -2889,8 +3138,26 @@ static void ggml_backend_cuda_get_tensor_2d_async(ggml_backend_t backend, const
  
      GGML_ASSERT(buf->buft == ggml_backend_cuda_buffer_type(cuda_ctx->device) && "unsupported buffer type");
  
@@ -5557,7 +5557,7 @@ index 7970d4fcf..5ecdb5a9a 100644
  }
  
  static bool ggml_backend_cuda_cpy_tensor_async(ggml_backend_t backend_src, ggml_backend_t backend_dst, const ggml_tensor * src, ggml_tensor * dst) {
-@@ -4882,6 +5149,8 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
+@@ -4768,6 +5035,8 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
              }
          case GGML_OP_DUP:
                  return true;

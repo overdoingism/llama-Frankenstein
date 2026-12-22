@@ -1,0 +1,22 @@
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 73fc9400a..a3e411706 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -2265,7 +2265,16 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+ 
+         n_fuse++;
+ 
+-        if (n_fuse > 1) {
++        // (C0008) the fused kernel reads every operand of the chain and writes the last node's output in one launch: an operand
++        // whose memory partly overlaps that output (the allocator reused a dead operand's range for the last ADD / MUL) is a
++        // read / write race, so such a chain is not fused.  The chain's first input may share the output exactly (an in-place
++        // chain): every thread reads its element before it writes it, so that one stays fused.
++        const int           out_nodes[1] = { i + n_fuse - 1 };
++        const ggml_tensor * out          = cgraph->nodes[i + n_fuse - 1];
++        const ggml_tensor * in0          = node->src[0];
++        const bool          in_place     = in0 != nullptr && in0->data == out->data && in0->type == out->type &&
++                                           ggml_nbytes(in0) == ggml_nbytes(out) && ggml_is_contiguous(in0) && ggml_is_contiguous(out);
++        if (n_fuse > 1 && ggml_cuda_check_fusion_memory_ranges(cgraph, i, n_fuse, out_nodes, 1, in_place ? in0 : nullptr)) {
+             ggml_tensor fused_node;
+             memcpy(&fused_node, node, sizeof(ggml_tensor));
+             for (int j = 0; j < n_fuse - 1; ++j) {

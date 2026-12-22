@@ -8,7 +8,7 @@ to repeat the build on either system.
 ## The result
 
 A HIP build of llama.cpp for gfx1201 whose source tree is official llama.cpp at the pinned commit with this repository's
-nineteen patch files applied, built with three GEMM kernels from
+twenty patch files applied, built with three GEMM kernels from
 [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma) embedded.  Nothing else is fetched: the code these
 patches take from [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) is in the J and G patches
 (MIT; its license and a notice in [`third_party/rdna-boosts/`](third_party/rdna-boosts)).  `llama-server` is all the measurements need
@@ -19,7 +19,7 @@ patches take from [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-r
 | what | version |
 |---|---|
 | llama.cpp | commit `6a72ead8115d17ffe8d37bd32d49cd1135548f96` (master, 2026-12-20; it carries no build tag).  If the commit is gone: the tag `pin/llama.cpp-6a72ead81` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), the same commit |
-| this repository | all nineteen patch files, in this order: `J1-*` to `J7-*`, `FW1-*`, the `C*` patches, `G1-*` to `G6-*` |
+| this repository | all twenty patch files, in this order: `J1-*` to `J7-*`, `FW1-*`, the `C*` patches, `G1-*` to `G6-*` |
 | frankenstein-wmma | commit `409c9fe40b240a621de3d422920b9f4710851067` of [overdoingism/frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma): its code objects `frank_v2.co`, `frank_v2_glu.co` and `frank_v2_gsu.co`, assembled with the ROCm below ([checkpoints](#checkpoints) for their SHA-256) |
 | ROCm | 10.0.0 with hipBLASLt.  Linux: AMD's TheRock Python packages `rocm[libraries,devel,device-gfx1201]==10.0.0`, whose `_rocm_sdk_devel` folder is the ROCm root.  Windows: TheRock's `therock-dist-windows-gfx120X-all-10.0.0` (URL and SHA-256 in the [CI workflow](.github/workflows/windows-gfx1201.yml)).  HIP compiler: that release's clang (`AMD clang version 23.0.0git`, llvm-project `8f497e0992fb`) |
 | compilers, build tools | Linux: GCC 13.3 for C / C++, CMake 3.28, make.  Windows: the SDK's clang for C, C++ and HIP, Visual Studio 2022 (not 2026) for the libraries and tools, CMake 4.3, Ninja, Git for Windows |
@@ -28,8 +28,8 @@ patches take from [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-r
 ## Method
 
 1. A clean llama.cpp checkout at the pinned commit.
-2. This repository's nineteen patch files with `git apply`, in the order J1, J2, J3, J4, J5, J6, J7, FW1, C0001,
-   C0002, C0004, C0006, C0007, G1, G2, G3, G4, G5, G6, each checked with `git apply --check` right before it is applied:
+2. This repository's twenty patch files with `git apply`, in the order J1, J2, J3, J4, J5, J6, J7, FW1, C0001,
+   C0002, C0004, C0006, C0007, C0008, G1, G2, G3, G4, G5, G6, each checked with `git apply --check` right before it is applied:
    each patch builds on the ones before it, so checking them all up front fails.  They are plain diffs; nothing is
    committed.
 3. frankenstein-wmma's three code objects, made from its pinned commit with the same ROCm's clang
@@ -60,10 +60,10 @@ patches take from [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-r
 | after | command | tree |
 |---|---|---|
 | the llama.cpp checkout | `git rev-parse HEAD^{tree}` | `ad1374cb99ebff22069537737abc469c39f47fc1` |
-| J1 to J7 | `git add -A`, then `git write-tree` | `f6641b3e4deae1618099cea1a8a6136986ee51da` |
-| FW1 | `git add -A`, then `git write-tree` | `5f8b9d87e94e0e4af47fc9d7c1ac8bdddd500938` |
-| C0001 to C0007 | `git add -A`, then `git write-tree` | `3b1c0d317cdbac218f57aad6f01a76db222b7046` |
-| G1 to G6 (all nineteen files) | `git add -A`, then `git write-tree` | `42e8b66354b45820776c5893c0f1cf66948718cc` |
+| J1 to J7 | `git add -A`, then `git write-tree` | `53dced427e049e602eb12ed7aeb2c8b67b1380cd` |
+| FW1 | `git add -A`, then `git write-tree` | `5fc16907474c0247375f5b58f4ec0440b2dd5826` |
+| C0001 to C0008 | `git add -A`, then `git write-tree` | `501bd8e28506f239cc075c017be9fd358dd0314a` |
+| G1 to G6 (all twenty files) | `git add -A`, then `git write-tree` | `e56688c88e591f6f52f9f9675929708f3fc176f1` |
 | frankenstein-wmma's code objects | `sha256sum` | `frank_v2.co` `af5de0cb175c106736e34eee2814d4647dfac098de0ec2a0bbbd0ba63e5b157d`, `frank_v2_glu.co` `e87ee543816ce2d1b12a968ff7976f8589feb3fa9decac9d8329778e02b29a91`, `frank_v2_gsu.co` `eba3bdfddac058fb63ffdf4ce4618d80e3857f1cdbee18fe723ea8f23feef093` |
 
 `git apply` leaves the new files untracked, so the checks after it stage everything first (that changes no file).  A
@@ -125,7 +125,7 @@ All systems:
   in J6 (`ggml/src/ggml-cuda/norm.cuh`, `ggml/src/ggml-cuda/spec-step.cu`, `src/llama-context-mask.cpp`).  Harmless: the patches are
   applied as they are, and the tree checks include those lines.  When a script applies them, do not pipe `git apply`'s
   output into something that stops reading early (`| head`): the broken pipe ends `git apply` before it writes the files.
-- The patches are large (4.6 MB together, 406 files; J1 alone about 1.1 MB): the rdna-boosts code these patches keep is
+- The patches are large (4.8 MB together, 408 files; J1 alone about 1.1 MB): the rdna-boosts code these patches keep is
   inside them, each part in the group it belongs to.
 - Configure logs `UI: no assets available - building without an embedded UI` with `LLAMA_USE_PREBUILT_UI=OFF`, and may
   log `UI: download dist.tar.gz... failed` without it.  Harmless: the build works offline, and `llama-server
