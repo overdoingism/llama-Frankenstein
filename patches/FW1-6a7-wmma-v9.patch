@@ -1,14 +1,205 @@
+diff --git a/ggml/src/ggml-cuda/bf16-glu.cu b/ggml/src/ggml-cuda/bf16-glu.cu
+new file mode 100644
+index 000000000..8c0f6b498
+--- /dev/null
++++ b/ggml/src/ggml-cuda/bf16-glu.cu
+@@ -0,0 +1,161 @@
++// A SwiGLU FFN with BF16 weights as one GEMM (prefill): the gate and up matmuls and their GLU in one launch of frankenstein-wmma's
++// frank_bf16_glu_f32 (docs/ABI.md there), instead of two hipBLASLt BF16 x BF16 -> F32 GEMMs that write F32 products of the whole FFN width and a GLU
++// kernel that reads both.  gfx1201, embedded with GGML_HIP_FRANK_WMMA_DIR.  Quantized weights do not come here (K1 fp8 has its own, lf-kq-blas.cu).
++//
++// The result is that of the three nodes bit for bit: the kernel is the one hipblasGemmEx runs for these shapes with only the addresses of the
++// weight rows and the epilogue changed, and it keeps each row's order of the sum over K.  That holds where hipBLASLt picks that kernel: rows of
++// at least 4096 columns, weights of at least 39M elements and batches of at least 96 tokens (checked in frankenstein-wmma's
++// test/bf16gluf32check for the FFN shapes of the 7B .. 14B models); smaller ones stay with the three nodes.
++//
++// FRANK_BF16_GLU: unset = on (off with FRANK_ALL=0), 0 = off.
++
++#include "bf16-glu.cuh"
++#include "convert.cuh"
++#include "fusion.cuh"
++
++#include "ggml-impl.h"
++
++#include <algorithm>
++#include <cstdlib>
++#include <mutex>
++#include <string>
++
++#if defined(GGML_USE_HIP) && defined(FRANK_WMMA_EMBED_BF16_GLU)
++
++extern const unsigned char frank_bf16_glu_f32_co[];
++
++namespace {
++
++struct bf16_glu_dev {
++    hipModule_t   mod    = nullptr;
++    hipFunction_t fn     = nullptr;
++    bool          failed = false;
++};
++
++struct bf16_glu_args {   // 64 bytes, docs/ABI.md
++    float *            out;
++    void *             reserved0;
++    const nv_bfloat16 * a;          // the lower of the two weights
++    const nv_bfloat16 * b;
++    uint32_t           gate_off;   // bytes from a
++    uint32_t           up_off;
++    void *             reserved1;
++    uint32_t           m, n, k, reserved2;
++};
++static_assert(sizeof(bf16_glu_args) == 64, "the kernel's argument layout");
++
++bool bf16_glu_on() {
++    static const bool on = [] {
++        const char * e = getenv("FRANK_BF16_GLU");
++        if (e != nullptr) {
++            return atoi(e) != 0;
++        }
++        const char * a = getenv("FRANK_ALL");
++        return !(a != nullptr && a[0] == '0' && a[1] == '\0') && getenv("GGML_CUDA_CUBLAS_COMPUTE_TYPE") == nullptr;
++    }();
++    return on;
++}
++
++hipFunction_t bf16_glu_fn(const int device) {
++    static std::mutex   mtx;
++    static bf16_glu_dev devs[GGML_CUDA_MAX_DEVICES];
++    std::lock_guard<std::mutex> lock(mtx);
++    bf16_glu_dev & d = devs[device];
++    if (d.fn != nullptr || d.failed) {
++        return d.fn;
++    }
++    hipDeviceProp_t prop;
++    std::string arch;
++    if (hipGetDeviceProperties(&prop, device) == hipSuccess) {
++        arch = prop.gcnArchName;
++        arch = arch.substr(0, arch.find(':'));
++    }
++    if (arch != "gfx1201" || hipModuleLoadData(&d.mod, frank_bf16_glu_f32_co) != hipSuccess ||
++            hipModuleGetFunction(&d.fn, d.mod, "frank_bf16_gemm_glu_f32") != hipSuccess) {
++        (void) hipGetLastError();
++        d.fn     = nullptr;
++        d.failed = true;
++        return nullptr;
++    }
++    GGML_LOG_INFO("FRANK_BF16_GLU: gate / up / SwiGLU of BF16 weights as one GEMM (device %d)\n", device);
++    return d.fn;
++}
++
++} // namespace
++
++int ggml_cuda_bf16_glu_try(ggml_backend_cuda_context & ctx, const ggml_cgraph * cgraph, const int i) {
++    if (cgraph->nodes[i]->op != GGML_OP_MUL_MAT || cgraph->nodes[i]->src[0]->type != GGML_TYPE_BF16 || i + 2 >= cgraph->n_nodes || !bf16_glu_on()) {
++        return 0;
++    }
++    const ggml_tensor * n0 = cgraph->nodes[i], * n1 = cgraph->nodes[i + 1];
++    ggml_tensor * glu = cgraph->nodes[i + 2];
++    if (n1->op != GGML_OP_MUL_MAT || glu->op != GGML_OP_GLU || ggml_get_glu_op(glu) != GGML_GLU_OP_SWIGLU || ggml_get_op_params_i32(glu, 1) != 0) {
++        return 0;
++    }
++    const ggml_tensor * gate = glu->src[0], * up = glu->src[1];
++    if (!((gate == n0 && up == n1) || (gate == n1 && up == n0))) {
++        return 0;
++    }
++    const ggml_tensor * wg = gate->src[0], * wu = up->src[0], * x = gate->src[1];
++    const int64_t K = wg->ne[0], F = wg->ne[1], T = x->ne[1];
++    if (up->src[1] != x || wu->type != GGML_TYPE_BF16 || !ggml_are_same_shape(wg, wu) || !ggml_is_matrix(wg) || !ggml_is_contiguous(wg) || !ggml_is_contiguous(wu) ||
++            (x->type != GGML_TYPE_F32 && x->type != GGML_TYPE_BF16) || !ggml_is_matrix(x) || !ggml_is_contiguous(x) ||
++            gate->type != GGML_TYPE_F32 || up->type != GGML_TYPE_F32 || glu->type != GGML_TYPE_F32 || !ggml_is_contiguous(gate) || !ggml_is_contiguous(up) ||
++            !ggml_is_contiguous(glu) || !ggml_are_same_shape(glu, gate)) {
++        return 0;
++    }
++    // where hipBLASLt runs the kernel this one is made from (above), and the kernel's own conditions
++    if (K < 4096 || F*K < 39000000 || T < 96 || T > 8192 || F % 64 != 0 || K % 32 != 0) {
++        return 0;
++    }
++    // what the matmuls would run unfused: the BLAS GEMM, computed in F32 from BF16 operands
++    for (const ggml_tensor * mm : { gate, up }) {
++        if (ggml_cuda_mm_scaled(mm) || ggml_prec_get_acc(mm) == GGML_PREC_F32 || mm->src[2] != nullptr) {
++            return 0;
++        }
++    }
++    const char * pg = (const char *) wg->data, * pu = (const char *) wu->data, * base = std::min(pg, pu);
++    if ((uint64_t) (std::max(pg, pu) - base) + (uint64_t) ggml_nbytes(wg) >= (1ull << 32)) {
++        return 0;
++    }
++    const ggml_op ops[3] = { GGML_OP_MUL_MAT, GGML_OP_MUL_MAT, GGML_OP_GLU };
++    const int out[1] = { i + 2 };
++    if (!ggml_can_fuse_subgraph(cgraph, i, 3, ops, out, 1) ||
++            (x->type == GGML_TYPE_BF16 && !ggml_cuda_check_fusion_memory_ranges(cgraph, i, 3, out, 1))) {   // an F32 x is copied first
++        return 0;
++    }
++    cudaStream_t stream = ctx.stream();
++    hipStreamCaptureStatus cs = hipStreamCaptureStatusNone;
++    if (hipStreamIsCapturing(stream, &cs) != hipSuccess || cs != hipStreamCaptureStatusNone) {
++        return 0;
++    }
++    const hipFunction_t fn = bf16_glu_fn(ctx.device);
++    if (fn == nullptr) {
++        return 0;
++    }
++
++    ggml_cuda_pool_alloc<nv_bfloat16> xb(ctx.pool());
++    const nv_bfloat16 * b = (const nv_bfloat16 *) x->data;
++    if (x->type != GGML_TYPE_BF16) {
++        xb.alloc(K*T);
++        ggml_get_to_bf16_cuda(x->type)(x->data, xb.get(), K*T, stream);   // as ggml_cuda_mul_mat_cublas_impl converts it
++        b = xb.get();
++    }
++    bf16_glu_args a = { (float *) glu->data, nullptr, (const nv_bfloat16 *) base, b, (uint32_t) (pg - base), (uint32_t) (pu - base), nullptr,
++                        (uint32_t) (2*F), (uint32_t) T, (uint32_t) K, 0 };
++    size_t sz = sizeof(a);
++    void * cfg[] = { HIP_LAUNCH_PARAM_BUFFER_POINTER, &a, HIP_LAUNCH_PARAM_BUFFER_SIZE, &sz, HIP_LAUNCH_PARAM_END };
++    CUDA_CHECK(hipModuleLaunchKernel(fn, (unsigned) ((F/64)*((T + 127)/128)), 1, 1, 128, 1, 1, 0, stream, nullptr, cfg));
++    return 2;
++}
++
++#else
++
++int ggml_cuda_bf16_glu_try(ggml_backend_cuda_context & ctx, const ggml_cgraph * cgraph, const int i) {
++    GGML_UNUSED(ctx);
++    GGML_UNUSED(cgraph);
++    GGML_UNUSED(i);
++    return 0;
++}
++
++#endif
+diff --git a/ggml/src/ggml-cuda/bf16-glu.cuh b/ggml/src/ggml-cuda/bf16-glu.cuh
+new file mode 100644
+index 000000000..4d1cce9cc
+--- /dev/null
++++ b/ggml/src/ggml-cuda/bf16-glu.cuh
+@@ -0,0 +1,7 @@
++#pragma once
++
++#include "common-context.cuh"
++
++// A SwiGLU FFN with BF16 weights as one GEMM (bf16-glu.cu): at a MUL_MAT that starts [MUL_MAT gate, MUL_MAT up, GLU SWIGLU], 2 after running
++// all three in one launch (the nodes behind i that are done), 0 when the nodes run as before.
++int ggml_cuda_bf16_glu_try(ggml_backend_cuda_context & ctx, const ggml_cgraph * cgraph, int i);
 diff --git a/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu b/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
-index 9a6b242aa..1589c26b0 100644
+index 9a6b242aa..8d0ac8bf4 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda-try-fuse.cu
-@@ -1188,6 +1188,12 @@ int ggml_cuda_own_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * c
+@@ -64,6 +64,7 @@
+ #include "ggml-cuda/pool1d.cuh"
+ #include "ggml-cuda/quantize.cuh"
+ #include "ggml-cuda/rope.cuh"
++#include "ggml-cuda/bf16-glu.cuh"
+ #include "ggml-cuda/kvw-fused.cuh"   // FRANK_OWN_KVW: the norm + rope cache-write forms
+ #include "ggml-cuda/kvw-own.cuh"
+ #include "ggml-cuda/roll.cuh"
+@@ -1188,6 +1189,15 @@ int ggml_cuda_own_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * c
              ggml_cuda_lf_kq8_mul_mat_add(*cuda_ctx, cgraph->nodes[i], cgraph->nodes[i + 1])) {
          return 1;
      }
 +    // K1 fp8: a SwiGLU's gate and up matmuls and the GLU as one GEMM (FRANK_KQ_BLAS_EXT_GLU_CO, ggml_cuda_lf_kq8_glu_try)
 +    if (cgraph->nodes[i]->op == GGML_OP_MUL_MAT) {
 +        if (const int n_glu = ggml_cuda_lf_kq8_glu_try(*cuda_ctx, cgraph, i)) {
++            return n_glu;
++        }
++        if (const int n_glu = ggml_cuda_bf16_glu_try(*cuda_ctx, cgraph, i)) {   // the same with BF16 weights (bf16-glu.cu)
 +            return n_glu;
 +        }
 +    }
@@ -1653,10 +1844,10 @@ index a8b410540..ed33d01e2 100644
      ggml_cuda_op_unary_gated<op_relu>(ctx, dst);
  }
 diff --git a/ggml/src/ggml-hip/CMakeLists.txt b/ggml/src/ggml-hip/CMakeLists.txt
-index 2cea72b67..7c4355a8d 100644
+index c46c1ce11..c54bf532c 100644
 --- a/ggml/src/ggml-hip/CMakeLists.txt
 +++ b/ggml/src/ggml-hip/CMakeLists.txt
-@@ -236,3 +236,44 @@ if (FRANK_HIPBLASLT)
+@@ -246,3 +246,58 @@ if (FRANK_HIPBLASLT)
          message(STATUS "FRANK_HIPBLASLT: hipBLASLt not found, FRANK_KQ_BLAS compiled out")
      endif()
  endif()
@@ -1693,6 +1884,20 @@ index 2cea72b67..7c4355a8d 100644
 +            endif()
 +        endforeach()
 +        message(STATUS "GGML_HIP_FRANK_WMMA_DIR: the split-K kernel frank_v2_gsu.co embedded too")
++    endif()
++    # optional: frank_bf16_glu_f32.co, a SwiGLU FFN with BF16 weights as one GEMM (bf16-glu.cu; frankenstein-wmma tools/mkbf16gluf32.py)
++    set(_fw_file "${GGML_HIP_FRANK_WMMA_DIR}/frank_bf16_glu_f32.co")
++    if (EXISTS "${_fw_file}")
++        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_fw_file}")
++        file(READ "${_fw_file}" _fw_hex HEX)
++        string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _fw_hex "${_fw_hex}")
++        string(APPEND _fw_src "extern const unsigned char frank_bf16_glu_f32_co[] = {${_fw_hex}};\n")
++        foreach(_f ${GGML_SOURCES_ROCM})
++            if (_f MATCHES "bf16-glu\\.cu$")
++                set_property(SOURCE "${_f}" APPEND PROPERTY COMPILE_DEFINITIONS FRANK_WMMA_EMBED_BF16_GLU)
++            endif()
++        endforeach()
++        message(STATUS "GGML_HIP_FRANK_WMMA_DIR: the BF16 gate / up / SwiGLU kernel frank_bf16_glu_f32.co embedded too")
 +    endif()
 +    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/frank-wmma-embed.cpp.tmp" "${_fw_src}")
 +    configure_file("${CMAKE_CURRENT_BINARY_DIR}/frank-wmma-embed.cpp.tmp" "${CMAKE_CURRENT_BINARY_DIR}/frank-wmma-embed.cpp" COPYONLY)

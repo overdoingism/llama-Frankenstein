@@ -1,5 +1,5 @@
-# Starts llama-server from this package with the settings of the measurements on an R9700 (gfx1201).  Written with Claude (AI), after
-# roger's own launcher.  A sample: fill in the two paths below (here or in a copy), then run it in PowerShell:
+# Starts llama-server from this package with the settings of the measurements on an R9700 (gfx1201).  Written with Claude (AI).
+# NOT TESTED on Windows from version 2026121517 on.  A sample: fill in the two paths below (here or in a copy), then run it in PowerShell:
 #   .\run-server-sample.ps1
 # Anything you add after it goes to llama-server as it is (.\run-server-sample.ps1 --ctx-size 65536);
 # -DryRun prints the command without starting.

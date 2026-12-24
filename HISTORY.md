@@ -3,6 +3,81 @@
 Every update of this repository, newest first.  The short table is in the [README](README.md#history).  Written with
 Claude (AI).
 
+## 2026-12-24: J1 v22, J3 v24, FW1 v9, G1 v2
+
+Version `2026122422`.  The pinned ROCm is 10.2.0 now, and the kernels its compiler makes slower keep their speed.  Twenty patch files:
+J1 v22, J3 v24, FW1 v9 and G1 v2 change; in the others only context lines move.  New next to them, and optional:
+[`kernel-asm/`](kernel-asm/README.md), 40 kernels as assembly.  frankenstein-wmma is pinned at `14a923f` and gives a fourth code
+object, `frank_bf16_glu_f32.co`; the instructions of the other three are the same.  The tree checks in
+[BUILD.md](BUILD.md#checkpoints) are new.
+
+Measured on two R9700s, one at 240 W and one at 210 W; every comparison is on one card.  27B is Qwen3.8-27B UD-Q4_K_XL.
+
+**ROCm 10.2.0** instead of 10.0.0, compiler and libraries.
+
+- With the README's command (27B, `q8_0r` cache, DFlash2 draft) nothing changes: the same tokens, at 48K the same log-probabilities bit for
+  bit; 39.42 / 48.13 ms a step at 8K / 110K with 10.0.0, 39.45 / 48.10 with 10.2.0; prefill of 32768 tokens within 0.2 %, for UD-Q5_K_M and
+  MXFP4 too.
+- Elsewhere the new compiler, and in one case the runtime, made some steps slower.  Time against the same code built with 10.0.0:
+
+  | what | before | now | by |
+  |---|---|---|---|
+  | 27B, prefill, `f16` cache | +7 % | within 1 % | assembly (J1) |
+  | 27B, prefill, `iq4_nl` / `q5_1` / `q4_0` cache | +4.7 / +2.6 / +1.0 % | -1.4 / -1.7 / +0.1 % | the caches read in words instead of bytes; two `q4_0` kernels as assembly (J1) |
+  | 27B, prefill, `bf16` cache | +1.8 % | 0.0 % | assembly (J1) |
+  | Mistral-7B, `f16` cache, steps of 4 / 12 tokens | +7 / +12 % | within 2 % | our own split of the KV cache over blocks (J1) |
+  | `BF16` weights, steps of 6 / 8 tokens | +3.5 / +2.0 % | +0.6 / -0.7 % | `mmvf.cu` compiled without LTO on the device side (J3) |
+  | `IQ4_NL` weights, one-token steps with a drafter | +5.6 % | -0.2 % | mmvk loads its rows first (J3) |
+  | `IQ3_S` weights, 12-token batches | +7.0 % | -0.2 % | assembly (J3) |
+
+  The weight types were measured on Mistral-7B with every matrix in the type.  Each compiled kernel is still there: `FRANK_FA_ASM=0`,
+  `FRANK_MMQ_ASM=0`.  How: [STRUCTURE.md](STRUCTURE.md#j1-attention).
+- Still slower than with 10.0.0: `BF16` weights in steps of 12 tokens (1 %), starting the server (0.5-1.2 s), and the attention kernel alone with a
+  `q4_0` cache, 256-dim heads and whole 2048-token batches (2-10 %; a 27B model 0.1 %).  10.0.0 still works.
+- The Windows notes, the workflow and `packaging/windows/` name 10.2.0 too: **not tested**, nothing is built or run on Windows any more.
+
+**Faster**, whatever the ROCm:
+
+- J3: draft verification with one active slot, about 1.5 % a step (27B, DFlash2 draft of 5 tokens, 8K: 38.0 -> 37.5 ms), bit-identical.  Since
+  `2026122119` the check that keeps other kernels from folding work into a matmul official llama.cpp's few-row MMQ will run also declined the 3 to 8
+  token batches that J3's mmvk runs first; it now asks mmvk first.  Two slots verifying at once (12 tokens a batch) are not affected.
+- J3: an MTP draft (`--spec-type draft-mtp`, a model's own MTP layer) scores its output layer from the int2 copy the DFlash2 draft already used
+  (`FRANK_HEAD_INT2`).  An MTP draft reads that layer once a token, so drafting takes 1.6 ms a token instead of 2.4.  Same drafts, same output, 0.4 GiB
+  more VRAM.  27B, `q8_0r` cache, no DFlash2 draft, tokens/s against llama.cpp's default cap of 3 without it, one request, on two cards:
+
+  | `--spec-draft-n-max` | tool calls | Chinese prose | code | maths |
+  |---|---|---|---|---|
+  | 3 | +7 / +7 % | +7 / +7 % | +7 / +7 % | +7 / +7 % |
+  | 4 | +15 / +14 % | +16 / +15 % | +16 / +15 % | +22 / +22 % |
+  | 5 | +15 / +14 % | +22 / +21 % | +15 / +14 % | +32 / +32 % |
+  | 6 | +15 / +14 % | +18 / +17 % | +14 / +13 % | +30 / +30 % |
+  | 7 | +8 / +7 % | +15 / +13 % | +7 / +5 % | +27 / +25 % |
+
+  Two requests at once gain 4-8 %.  Without the int2 copy a cap of 5 gains 4-20 %.  The DFlash2 draft (5 tokens) gains 6, 27-29, 56-59 and 71-74 % on the four,
+  and 24-26 % with two requests: slower than a cap of 5 on the tool calls, faster on the rest.
+- J1: 256-dim heads with a `q8_0` or `f16` cache and drafts: the decode / verify band starts at 2048 KV cells instead of about 10000
+  (`FRANK_FA_BAND_H256_SPEC`).  27B, prompts of 3000 / 7000 tokens, ms a step: `q8_0` 40.4 -> 39.4 / 42.7 -> 40.0, `f16` 40.3 -> 39.6 / 42.2 -> 40.2.  Other
+  sums than before (mean KLD against the tile kernel 0.0002-0.0003 English, 0.0020-0.0021 Chinese, like official llama.cpp's kernels against it); the
+  same bits at every width 1 to 8.  A `q8_0r` cache is not affected.
+- J1: prefill of 256-dim heads with an `f16` cache, llama.cpp's default: a prompt of 32768 tokens 16.67 -> 16.17 s (27B), bit-identical.  One kernel is
+  compiled without RDNA4's true 16-bit registers.
+- J1: short pieces of prompt where F8 does not run (an `f16` cache, or fewer than 32 tokens), by the split of the KV cache named above
+  (`FRANK_FA_SPLIT`).  27B, `f16` cache, 32768 tokens already in it: 24 / 64 / 256 new tokens 66.9 -> 62.1 / 101.3 -> 89.3 / 277.5 -> 265.1 ms.  Batches
+  of up to 8 tokens give the same bits as before; the larger ones other sums (mean KLD against full-precision attention 0.0022 Chinese and 0.0004
+  English, 0.0021 and 0.0005 before).
+- FW1 v9: a SwiGLU FFN with BF16 weights as one GEMM in prefill (`FRANK_BF16_GLU`), bit-identical.  Mistral-7B in BF16, 8192 tokens: 4682 -> 4882
+  tokens/s.
+
+**The model scan** (G1 v2, [STRUCTURE.md](STRUCTURE.md#g1-the-model-scan)):
+
+- A link (an http or https URL whose host looks like one) in a template is a finding now: in its own text, in its source outside the Jinja comments, and
+  in what it renders around the probe conversations.  It refuses a template that came with the model file and logs one you supplied; a link to a script
+  or a program is refused either way, as before.
+- A text-to-speech template is rendered too (a few texts, six languages, two voices).  A finding in it is only logged, at INFO with its sha256: what it
+  renders is only spoken, and whoever loads the model hears it when testing.
+- A refusal names the sha256 of each template with a finding.  Every template in official llama.cpp's `models/templates` and those of the models we tried
+  (Qwen3.x, gpt-oss, phi-4, Mistral, LFM3-Audio and others) pass.
+
 ## 2026-12-22: C0008, IQ3_S weights decoded once per batch, low-GQA attention in the band
 
 Version `2026122216`.  Twenty patch files: C0008 is new; J1 v15, J2 v24, J3 v19, J6 v21 and G6 v2 change; the others are the

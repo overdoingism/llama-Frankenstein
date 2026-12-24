@@ -2124,10 +2124,10 @@ index 112d06134..aed0c7c5a 100644
  // returns total number of elements or 0 on error
  // if out is nullptr, returns the number of tokens without writing to out
 diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
-index 8e592363f..9a93ce75b 100644
+index 0e1f1c7ab..efe17a6a5 100644
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
-@@ -5061,6 +5061,18 @@ void llm_graph_context::build_layer_inp_dev() const {
+@@ -5062,6 +5062,18 @@ void llm_graph_context::build_layer_inp_dev() const {
      inp->idxs = ggml_new_tensor_1d(ctx0, GGML_TYPE_I64, n_tokens);
      ggml_set_input(inp->idxs);
  
@@ -2146,7 +2146,7 @@ index 8e592363f..9a93ce75b 100644
      // row layout: [layer_0 | layer_1 | ...] in ascending layer id order
      int64_t col = 0;
      for (size_t il = 0; il < cparams.embeddings_layer_inp.size(); ++il) {
-@@ -5072,9 +5084,25 @@ void llm_graph_context::build_layer_inp_dev() const {
+@@ -5073,9 +5085,25 @@ void llm_graph_context::build_layer_inp_dev() const {
          GGML_ASSERT(src != nullptr && "layer input tensor is null");
          GGML_ASSERT(src->ne[0] == n_embd);
  

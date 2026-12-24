@@ -1,8 +1,9 @@
 # Windows build for gfx1201 (Radeon AI PRO R9700 / RX 9070 series): official llama.cpp + this repository's patches (the
-# llama-cpp-rdna-boosts code they keep is inside them), built with the ROCm 10.0.0 SDK for Windows (TheRock), packaged with the
+# llama-cpp-rdna-boosts code they keep is inside them), built with the ROCm 10.2.0 SDK for Windows (TheRock), packaged with the
 # ROCm runtime DLLs, the hipBLASLt kernels for gfx1201 and the licenses; a SHA-256 file and a build provenance attestation
-# (`gh attestation verify <zip> --repo overdoingism/llama-Frankenstein`) go with it.  No GPU is needed to build.  Not run
-# for any release here, and not checked on Windows from version 2026121517 on.  Written with Claude (AI).
+# (`gh attestation verify <zip> --repo overdoingism/llama-Frankenstein`) go with it.  No GPU is needed to build.
+# NOT TESTED: this workflow has not been run since version 2026121517, nor with ROCm 10.2.0, and nothing it builds is checked.
+# Written with Claude (AI).
 name: windows-gfx1201
 
 on:
@@ -18,12 +19,15 @@ permissions:
 env:
   LLAMA_COMMIT: 6a72ead8115d17ffe8d37bd32d49cd1135548f96   # official llama.cpp, the base of the patches (BUILD.md)
   PKG_TAG: llama.cpp-6a72ead81
-  FW_COMMIT: 409c9fe40b240a621de3d422920b9f4710851067   # frankenstein-wmma: FW1's code objects
-  FW_SHA256_V2: af5de0cb175c106736e34eee2814d4647dfac098de0ec2a0bbbd0ba63e5b157d
-  FW_SHA256_V2_GLU: e87ee543816ce2d1b12a968ff7976f8589feb3fa9decac9d8329778e02b29a91
-  FW_SHA256_V2_GSU: eba3bdfddac058fb63ffdf4ce4618d80e3857f1cdbee18fe723ea8f23feef093
-  ROCM_URL: https://stable.repo.amd.com/rocm/core/tarball/therock-dist-windows-gfx120X-all-10.0.0.tar.gz
-  ROCM_SHA256: 75da73c483cbc0456d9008f2079b333f4f9d3b7744705378ff8007e502ca38c5
+  FW_COMMIT: 14a923fd7efe68acbed1cc40eaf98321593c97f7   # frankenstein-wmma: FW1's code objects
+  # made on Linux with ROCm 10.2.0's clang (BUILD.md); not tested with the Windows SDK's
+  FW_SHA256_V2: ff5c25c01f132ca6a61babb8aa9d870100c781b1fe29d03b3c79527d80373d06
+  FW_SHA256_V2_GLU: 71215faca036c5360b1e337572185aacf369e3f496f778cf4469c706c7cf8ff1
+  FW_SHA256_V2_GSU: 36624334f118b86c63aae4a798df082b3b957c6b882959e9c9ec1dcd464c8216
+  FW_SHA256_BF16: 800328534e24e10251e89bec63524be450af9e5dc07fc782d7f0244c7531df40
+  ROCM_URL: https://stable.repo.amd.com/rocm/core/tarball/therock-dist-windows-gfx120X-all-10.2.0.tar.gz
+  ROCM_BYTES: 2840540052
+  ROCM_SHA256: ""   # AMD publishes none and the archive was not downloaded here: fill in what the SDK step prints to pin it
 
 jobs:
   build:
@@ -48,24 +52,28 @@ jobs:
           git -C llama.cpp checkout --quiet --detach "$LLAMA_COMMIT"
           cd llama.cpp
           # J1-J7, FW1, the C patches, G1-G6 (the rdna-boosts code the groups build on is inside them)
-          for f in J1-6a7-attention-v13 J2-6a7-prefill-v23 J3-6a7-decode-v17 J4-6a7-sampling-v4 \
-                   J5-6a7-speculative-v8 J6-6a7-step-v19 J7-6a7-state-v8 FW1-6a7-wmma-v8.1 \
-                   C0001-6a7-hsa-userptr-v1 C0002-6a7-compute-margin-v1 C0004-6a7-empty-continue-v1 \
-                   C0006-6a7-fusion-leaf-v1 C0007-6a7-convert-scratch-v1 G1-6a7-model-scan-v1 G2-6a7-tool-text-v1 \
-                   G3-6a7-windows-wddm-v2 G4-6a7-multi-gpu-v1 G5-6a7-server-scheduling-v1 G6-6a7-kv-window-v1; do
+          for f in J1-6a7-attention-v22 J2-6a7-prefill-v24 J3-6a7-decode-v24 J4-6a7-sampling-v4 \
+                   J5-6a7-speculative-v8 J6-6a7-step-v21 J7-6a7-state-v8 FW1-6a7-wmma-v9 C0001-6a7-hsa-userptr-v1 \
+                   C0002-6a7-compute-margin-v1 C0004-6a7-empty-continue-v1 C0006-6a7-fusion-leaf-v1 \
+                   C0007-6a7-convert-scratch-v1 C0008-6a7-fusion-overlap-v1 G1-6a7-model-scan-v2 G2-6a7-tool-text-v1 \
+                   G3-6a7-windows-wddm-v2 G4-6a7-multi-gpu-v1 G5-6a7-server-scheduling-v1 G6-6a7-kv-window-v2; do
             echo "applying $f.patch"
             git apply --check "../overdoing/patches/$f.patch"
             git apply "../overdoing/patches/$f.patch"
           done
+          cp ../overdoing/kernel-asm/asm/*.s ggml/src/ggml-cuda/kernel-asm/
           echo "SRC_REV=$(git rev-parse --short HEAD)+$(git -C ../overdoing rev-parse --short HEAD)" >> "$GITHUB_ENV"
 
-      - name: ROCm SDK for Windows (TheRock 10.0.0, gfx120X), checked against its SHA-256
+      - name: ROCm SDK for Windows (TheRock 10.2.0, gfx120X), checked against its size, and its SHA-256 once ROCM_SHA256 is set
         shell: pwsh
         run: |
           $tar = Join-Path $env:RUNNER_TEMP "rocm.tar.gz"
           curl.exe -fsSL -o $tar $env:ROCM_URL
           $h = (Get-FileHash $tar -Algorithm SHA256).Hash.ToLower()
-          if ($h -ne $env:ROCM_SHA256) { throw "ROCm tarball SHA-256 $h, expected $env:ROCM_SHA256" }
+          $n = (Get-Item $tar).Length
+          if ($n -ne [long]$env:ROCM_BYTES) { throw "ROCm tarball: $n bytes, expected $env:ROCM_BYTES" }
+          if (-not $env:ROCM_SHA256) { Write-Output "::warning::ROCm tarball SHA-256 not pinned; this one is $h" }
+          elseif ($h -ne $env:ROCM_SHA256) { throw "ROCm tarball SHA-256 $h, expected $env:ROCM_SHA256" }
           $root = Join-Path $env:RUNNER_TEMP "rocm"
           New-Item -ItemType Directory -Force $root | Out-Null
           tar -xzf $tar -C $root
@@ -83,15 +91,20 @@ jobs:
               python fwmma\tools\mkv1.py fwmma\kernels\ref626\frank626.s "fwmma\build\$($k.n).s" @($k.a)
               if ($LASTEXITCODE -ne 0) { throw "mkv1.py $($k.n)" }
               & $cl -x assembler -target amdgcn-amd-amdhsa -mcode-object-version=4 -mcpu=gfx1201 -c -o "fwmma\build\$($k.n).o" "fwmma\build\$($k.n).s"
-              & $cl -target amdgcn-amd-amdhsa -mcpu=gfx1201 -o "fwmma\build\$($k.n).co" "fwmma\build\$($k.n).o"
+              & $cl -target amdgcn-amd-amdhsa -mcpu=gfx1201 -fno-rtlib-add-rpath -o "fwmma\build\$($k.n).co" "fwmma\build\$($k.n).o"
               if ($LASTEXITCODE -ne 0) { throw "clang $($k.n)" }
           }
           python fwmma\tools\mkvar.py fwmma\build\frank_v2.s fwmma\build\frank_v2_gsu.s --gsu
           if ($LASTEXITCODE -ne 0) { throw "mkvar.py frank_v2_gsu" }
           & $cl -x assembler -target amdgcn-amd-amdhsa -mcode-object-version=4 -mcpu=gfx1201 -c -o fwmma\build\frank_v2_gsu.o fwmma\build\frank_v2_gsu.s
-          & $cl -target amdgcn-amd-amdhsa -mcpu=gfx1201 -o fwmma\build\frank_v2_gsu.co fwmma\build\frank_v2_gsu.o
+          & $cl -target amdgcn-amd-amdhsa -mcpu=gfx1201 -fno-rtlib-add-rpath -o fwmma\build\frank_v2_gsu.co fwmma\build\frank_v2_gsu.o
           if ($LASTEXITCODE -ne 0) { throw "clang frank_v2_gsu" }
-          foreach ($c in @(@("frank_v2", $env:FW_SHA256_V2), @("frank_v2_glu", $env:FW_SHA256_V2_GLU), @("frank_v2_gsu", $env:FW_SHA256_V2_GSU))) {
+          python fwmma\tools\mkbf16gluf32.py fwmma\kernels\refbss\tensile_bss.s fwmma\build\frank_bf16_glu_f32.s
+          if ($LASTEXITCODE -ne 0) { throw "mkbf16gluf32.py" }
+          & $cl -x assembler -target amdgcn-amd-amdhsa -mcode-object-version=4 -mcpu=gfx1201 -c -o fwmma\build\frank_bf16_glu_f32.o fwmma\build\frank_bf16_glu_f32.s
+          & $cl -target amdgcn-amd-amdhsa -mcpu=gfx1201 -fno-rtlib-add-rpath -o fwmma\build\frank_bf16_glu_f32.co fwmma\build\frank_bf16_glu_f32.o
+          if ($LASTEXITCODE -ne 0) { throw "clang frank_bf16_glu_f32" }
+          foreach ($c in @(@("frank_v2", $env:FW_SHA256_V2), @("frank_v2_glu", $env:FW_SHA256_V2_GLU), @("frank_v2_gsu", $env:FW_SHA256_V2_GSU), @("frank_bf16_glu_f32", $env:FW_SHA256_BF16))) {
               $h = (Get-FileHash "fwmma\build\$($c[0]).co" -Algorithm SHA256).Hash.ToLower()
               if ($h -ne $c[1]) { throw "$($c[0]).co SHA-256 $h, expected $($c[1])" }
           }

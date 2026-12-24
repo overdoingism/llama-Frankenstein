@@ -228,7 +228,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 8. HIP runtime (ROCm)
    Covers:  amdhip64_7.dll
    License: MIT
-   Source:  TheRock 10.0.0 share/doc/hip/LICENSE.md (the Windows SDK ships no copy; same project and release)
+   Source:  TheRock 10.2.0 share/doc/hip/LICENSE.md (the Windows SDK ships no copy; same project and release)
 ----------------------------------------------------------------------------------------------------------------------
 
 MIT License
@@ -939,7 +939,7 @@ SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------------------------
 16. frankenstein-wmma
-   Covers:  the three GEMM kernels embedded in ggml-hip.dll (FW1)
+   Covers:  the four GEMM kernels embedded in ggml-hip.dll (FW1)
    License: MIT
    Source:  github.com/overdoingism/frankenstein-wmma LICENSE
 ----------------------------------------------------------------------------------------------------------------------

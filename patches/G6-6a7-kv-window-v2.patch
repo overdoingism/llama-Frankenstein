@@ -4825,10 +4825,10 @@ index 59b7a7e74..8715ce3b7 100644
 +// true, so a cache can tell "the fit decided the KV stays fully resident" from "nobody sized `auto`".
 +LLAMA_API bool llama_kv_region_resident_cells_decided(uint32_t * cells);
 diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
-index d11d350c0..41d03c03c 100644
+index 76e0cebf9..c9ae916f4 100644
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
-@@ -17,6 +17,7 @@
+@@ -18,6 +18,7 @@
  #include "llama-kv-cache-dsa-iswa.h"
  #include "llama-kv-cache-msa.h"
  #include "llama-kv-cache-dsv4.h"

@@ -625,19 +625,19 @@ index 000000000..ad6579cf8
 +
 +void ggml_cuda_op_dyn_conv(ggml_backend_cuda_context & ctx, ggml_tensor * dst);
 diff --git a/ggml/src/ggml-cuda/fattn-own-common.cuh b/ggml/src/ggml-cuda/fattn-own-common.cuh
-index 8abcca2d6..c8d11c879 100644
+index cb66b5eab..d4432124a 100644
 --- a/ggml/src/ggml-cuda/fattn-own-common.cuh
 +++ b/ggml/src/ggml-cuda/fattn-own-common.cuh
-@@ -16,7 +16,7 @@
+@@ -17,7 +17,7 @@
  #include "fwht.cuh"
  #include "fattn-own.cuh"
  #include "fattn-frank.cuh"
 -
 +#include "stall-pad.cuh"
  #include <cstdint>
- 
- namespace fattn_own {
-@@ -1019,6 +1019,11 @@ static __global__ void flash_attn_stream_k_fixup_uniform(
+ #include <tuple>
+ #include <type_traits>
+@@ -1046,6 +1046,11 @@ static __global__ void flash_attn_stream_k_fixup_uniform(
      const float2 * GGML_CUDA_RESTRICT dst_fixup = dst_fixup_ptr;
  
      const int tile_idx = blockIdx.x; // One block per output tile.
@@ -649,7 +649,7 @@ index 8abcca2d6..c8d11c879 100644
      const int j        = blockIdx.y;
      const int c        = blockIdx.z;
      const int jc       = j*ncols2 + c;
-@@ -1981,7 +1986,10 @@ void launch_fattn(
+@@ -2029,7 +2034,10 @@ void launch_fattn(
              const uint3 fd2 = init_fastdiv_values(ntiles_x);
  
              const dim3 block_dim_combine(DV, 1, 1);
@@ -2303,10 +2303,10 @@ index 0509e473f..46af7624a 100644
          return (void *)ggml_cuda_lf_kq_blas_wants_warmup;
 diff --git a/ggml/src/ggml-cuda/head-int2.cu b/ggml/src/ggml-cuda/head-int2.cu
 new file mode 100644
-index 000000000..8e85b9ed6
+index 000000000..cfba435c1
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/head-int2.cu
-@@ -0,0 +1,553 @@
+@@ -0,0 +1,567 @@
 +#include "head-int2.cuh"
 +#include "mmvk.cuh"
 +#include "convert.cuh"
@@ -2658,7 +2658,19 @@ index 000000000..8e85b9ed6
 +    if (threadIdx.x == 0) kth[c] = n >= K ? last : INFINITY;
 +}
 +
-+// the result may only be read by TOP_K (k <= R) and GET_ROWS, through views; anything else needs the full logits
++// the vocabulary heads whose raw logits nobody reads: the DFlash2 draft selector's and an MTP draft graph's
++bool head_int2_named(const char * name) {
++    return strncmp(name, "dflash2_lm_head", 15) == 0 || strncmp(name, "mtp_lm_head", 11) == 0;
++}
++
++// a PAD that appends rows of zeros and leaves the columns (the vocabulary) alone
++bool head_int2_pad_rows(const ggml_tensor * n) {
++    const int32_t * p = n->op_params;   // lp0, rp0, lp1, rp1, lp2, rp2, lp3, rp3, circular
++    return p[0] == 0 && p[1] == 0 && p[2] == 0 && p[4] == 0 && p[5] == 0 && p[6] == 0 && p[7] == 0 && p[8] == 0;
++}
++
++// the result may only be read by TOP_K (k <= R) and GET_ROWS, through views, also behind a PAD that only appends rows (the
++// backend samplers of an MTP draft graph put one between the head and their top-k); anything else needs the full logits
 +// (why: the first offending consumer, for the one-time log)
 +bool head_int2_consumers_ok(const ggml_cgraph * cgraph, const ggml_tensor * node, const ggml_tensor ** why = nullptr) {
 +    for (int i = 0; i < cgraph->n_nodes; ++i) {
@@ -2670,6 +2682,7 @@ index 000000000..8e85b9ed6
 +            if (t != node) continue;
 +            switch (n->op) {
 +                case GGML_OP_RESHAPE: case GGML_OP_VIEW: case GGML_OP_GET_ROWS: break;
++                case GGML_OP_PAD: if (!head_int2_pad_rows(n) || !head_int2_consumers_ok(cgraph, n, why)) { if (why && *why == nullptr) *why = n; return false; } break;
 +                case GGML_OP_TOP_K: if (n->ne[0] > head_int2_r()) { if (why) *why = n; return false; } break;
 +                default: if (why) *why = n; return false;
 +            }
@@ -2741,12 +2754,13 @@ index 000000000..8e85b9ed6
 +    }
 +    for (int i = 0; i < cgraph->n_nodes; ++i) {
 +        ggml_tensor * n = cgraph->nodes[i];
-+        if (n->op != GGML_OP_MUL_MAT || strncmp(n->name, "dflash2_lm_head", 15) != 0 || !head_int2_on()) {
++        if (n->op != GGML_OP_MUL_MAT || !head_int2_named(n->name) || !head_int2_on()) {
 +            continue;
 +        }
 +        const ggml_tensor * w = n->src[0];
 +        // the output flag is llama's default for every t_logits (llama-graph); the DFlash2 drafter reads only the selector
-+        // lattice built from the top-k below, never these raw logits (common/speculative.cpp), so it does not disqualify
++        // lattice built from the top-k below, never these raw logits (common/speculative.cpp), and an MTP head has the name
++        // only when no output row needs the raw logits (src/llama-draft-head.h), so it does not disqualify
 +        const bool ok = head_int2_type_ok(w->type) && w->ne[0] % 64 == 0 && w->data != nullptr &&
 +                        w->buffer != nullptr && ggml_backend_buffer_get_usage(w->buffer) != GGML_BACKEND_BUFFER_USAGE_COMPUTE &&
 +                        ggml_is_contiguous(w) && w->ne[2] == 1 && w->ne[3] == 1 && head_int2_consumers_ok(cgraph, n);
@@ -2862,10 +2876,10 @@ index 000000000..8e85b9ed6
 +}
 diff --git a/ggml/src/ggml-cuda/head-int2.cuh b/ggml/src/ggml-cuda/head-int2.cuh
 new file mode 100644
-index 000000000..613a52f91
+index 000000000..716747930
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/head-int2.cuh
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,27 @@
 +#pragma once
 +#include "common.cuh"
 +#include "common-arch.cuh"
@@ -2876,21 +2890,95 @@ index 000000000..613a52f91
 +#include "common-float.cuh"
 +#include "common-math.cuh"
 +
-+// int2 coarse vocabulary head: a MUL_MAT named "dflash2_lm_head" (the DFlash2 draft selector's lm_head) whose result is
-+// read only by TOP_K (k <= R) and GET_ROWS in the graph (its host copy, if any, is never read by the drafter).  A resident int2 copy of the weight (asymmetric,
++// int2 coarse vocabulary head: a MUL_MAT named "dflash2_lm_head" (the DFlash2 draft selector's lm_head) or "mtp_lm_head"
++// (an MTP draft graph sampled on the backend, src/llama-draft-head.h: every drafted position is a graph of its own, so
++// the head is most of what drafting reads) whose result is read only by TOP_K (k <= R) and GET_ROWS in the graph, for the
++// MTP head behind the PAD the samplers add (its host copy, if any, is never read by the drafter).  A resident int2 copy of the weight (asymmetric,
 +// 64 values per group: 2-bit codes, f16 scale and minimum) scores the whole vocabulary; the R best of each column
 +// (FRANK_HEAD_INT2_R, default 512) are recomputed with the mmvk kernel, bit-identical to the exact path, and every
 +// other entry is -INF.  A top-k with k <= R therefore returns the exact ids and values whenever the true top-k is among
 +// the R candidates; when it is not, only the draft changes (its acceptance), never the verified output.
 +// The copy (~0.37 GiB for a 248320 x 5120 head) is built in graph_optimize, outside any graph capture and outside --fit;
 +// when it cannot be allocated the head keeps the plain path.
-+// FRANK_HEAD_INT2: 0 = off, 1 = the draft selector's head (output unchanged); unset = on with one GPU that is an RDNA4 one,
++// FRANK_HEAD_INT2: 0 = off, 1 = the draft heads above (output unchanged); unset = on with one GPU that is an RDNA4 one,
 +// off with FRANK_ALL=0.  It only takes the shapes mmvk takes (RDNA4, Q4_K/Q5_K/Q6_K weight, 1..8 columns) so that the
 +// recomputed rows match what the exact path would produce, and with mmvk off (FRANK_MMVK=0) it builds no copy.
 +bool ggml_cuda_head_int2_node(const ggml_tensor * dst);
 +bool ggml_cuda_head_int2_takes(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * dst);
 +void ggml_cuda_head_int2_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst);
 +void ggml_cuda_head_int2_prepare(ggml_backend_cuda_context & ctx, ggml_cgraph * cgraph);
+diff --git a/ggml/src/ggml-cuda/kernel-asm.cuh b/ggml/src/ggml-cuda/kernel-asm.cuh
+index 6da15a09e..25a6abcfc 100644
+--- a/ggml/src/ggml-cuda/kernel-asm.cuh
++++ b/ggml/src/ggml-cuda/kernel-asm.cuh
+@@ -46,6 +46,14 @@ constexpr int ggml_cuda_fattn_own_asm_index(const ggml_type type, const int DKQ,
+     return -1;
+ }
+ 
++// the index of mul_mat_q's assembly kernel (prec Q8, no fusion), -1: there is none
++constexpr int ggml_cuda_mmq_asm_index(const ggml_type type, const int J, const bool fallback) {
++#define MMQ_ASM(TYPE, COLUMNS, FALLBACK, INDEX) if (type == TYPE && J == COLUMNS && fallback == FALLBACK) { return INDEX; }
++#include "kernel-asm/mmq.inc"
++#undef MMQ_ASM
++    return -1;
++}
++
+ // the assembly kernel of an index on a device (a hipFunction_t), or nullptr: run the compiled one
+ void * ggml_cuda_kernel_asm(int device, int index);
+ 
+diff --git a/ggml/src/ggml-cuda/kernel-asm/args.inc b/ggml/src/ggml-cuda/kernel-asm/args.inc
+index ad81f9f2d..212efa254 100644
+--- a/ggml/src/ggml-cuda/kernel-asm/args.inc
++++ b/ggml/src/ggml-cuda/kernel-asm/args.inc
+@@ -1,2 +1,3 @@
+ // Generated by generate.py: the kernels' argument sizes, as the assembly reads them (kernel-asm.cuh compares them with the C++ kernels')
+ static constexpr size_t kernel_asm_args_fattn[] = { 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 4, 4, 4, 4, 4, 4, 4, 12, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 8, 4, 4, 8, 4, 4, 4, 4, 8, 8, 8, 8, 8, 4, 4, 24, 40 };
++static constexpr size_t kernel_asm_args_mmq[] = { 8, 8, 8, 8, 8, 8, 8, 8, 4, 4, 8, 8, 12, 4, 4, 4, 4, 4, 12, 12, 4, 4, 4, 12, 12, 4, 4, 4, 12, 12, 4 };
+diff --git a/ggml/src/ggml-cuda/kernel-asm/generate.py b/ggml/src/ggml-cuda/kernel-asm/generate.py
+index e0728ba08..4934348d5 100644
+--- a/ggml/src/ggml-cuda/kernel-asm/generate.py
++++ b/ggml/src/ggml-cuda/kernel-asm/generate.py
+@@ -17,6 +17,7 @@ SRC = os.path.dirname(HERE)
+ TYPES = {"f16": 1, "q4_0": 2, "q5_1": 7, "q8_0": 8, "iq4_nl": 20, "iq3_s": 21, "bf16": 30}   # enum ggml_type
+ SOURCES = {
+     "fattn": ("fattn-own-mma.cuh", "fattn-own-common.cuh"),
++    "mmq":   ("mmq.cuh", "mmq-load-tiles.cuh", "mmq-vec-dot.cuh", "mmq-config.cuh", "mmq-config-rdna4.cuh", "mma.cuh", "vecdotq.cuh"),
+ }
+ 
+ # flash_attn_ext_f16 (fattn-own-mma.cuh): (K/V type, ncols1, ncols2, the instance file's suffix) -> head sizes.  The kernels whose assembly takes at least 2.5 %
+@@ -43,6 +44,13 @@ FILES = [(f"fattn-{t}-{h}-{c1}x{c2}", "fattn", f"fattn-own-mma-{t}-ncols1_{c1}-n
+           rf"flash_attn_ext_f16ILi{h}ELi{h}ELi{c1}ELi{c2}ELb0ELb0ELb0ELb0ELb0EL9ggml_type{TYPES[t]}ELS\d_{TYPES[t]}E", f"fattn_own_mma_{t}_{h}_{c1}x{c2}",
+           f"FATTN_OWN_ASM(GGML_TYPE_{t.upper()}, {h}, {c1}, {c2}, %d)") for (t, c1, c2, x), heads in FATTN.items() for h in heads]
+ 
++# mul_mat_q (mmq.cuh), 9-16 columns: (weight type, J), without and with the fallback for a short last tile.  7 % slower with ROCm 10.2.0.
++for t, j in (("iq3_s", 16),):
++    for f, b in ((0, "false"), (1, "true")):
++        FILES.append((f"mmq-{t}-{j}" + ("-fallback" if f else ""), "mmq", f"mmq-instance-{t}.cu",
++                      rf"mul_mat_qIL9ggml_type{TYPES[t]}ELi{j}ELb{f}EL9ggml_prec30ELb0ELb0ELb0EL14mmq_iter_order0EE", f"mul_mat_q_{t}_{j}_{f}",
++                      f"MMQ_ASM(GGML_TYPE_{t.upper()}, {j}, {b}, %d)"))
++
+ 
+ def source_hash(names):
+     h = hashlib.sha256()
+diff --git a/ggml/src/ggml-cuda/kernel-asm/kernels.inc b/ggml/src/ggml-cuda/kernel-asm/kernels.inc
+index ada31550d..babbe191d 100644
+--- a/ggml/src/ggml-cuda/kernel-asm/kernels.inc
++++ b/ggml/src/ggml-cuda/kernel-asm/kernels.inc
+@@ -37,3 +37,5 @@ KERNEL_ASM(fattn, "fattn_own_mma_q4_0_256_32x2", "fattn-q4_0-256-32x2")
+ KERNEL_ASM(fattn, "fattn_own_mma_q4_0_256_16x4", "fattn-q4_0-256-16x4")
+ KERNEL_ASM(fattn, "fattn_own_mma_q8_0_96_32x2", "fattn-q8_0-96-32x2")
+ KERNEL_ASM(fattn, "fattn_own_mma_q8_0_96_16x2", "fattn-q8_0-96-16x2")
++KERNEL_ASM(mmq, "mul_mat_q_iq3_s_16_0", "mmq-iq3_s-16")
++KERNEL_ASM(mmq, "mul_mat_q_iq3_s_16_1", "mmq-iq3_s-16-fallback")
+diff --git a/ggml/src/ggml-cuda/kernel-asm/mmq.inc b/ggml/src/ggml-cuda/kernel-asm/mmq.inc
+new file mode 100644
+index 000000000..00424c082
+--- /dev/null
++++ b/ggml/src/ggml-cuda/kernel-asm/mmq.inc
+@@ -0,0 +1,3 @@
++// Generated by generate.py: the mmq kernels of kernels.inc by what they compute, with their index
++MMQ_ASM(GGML_TYPE_IQ3_S, 16, false, 38)
++MMQ_ASM(GGML_TYPE_IQ3_S, 16, true, 39)
 diff --git a/ggml/src/ggml-cuda/mm.cu b/ggml/src/ggml-cuda/mm.cu
 index d18c1b59a..d332a785b 100644
 --- a/ggml/src/ggml-cuda/mm.cu
@@ -3186,6 +3274,48 @@ index e3f98d3dc..a8cba42a8 100644
 +int ggml_cuda_mul_mat_q_pair_try_fuse(ggml_backend_cuda_context & ctx, const ggml_cgraph * cgraph, int i);
 +
 +int ggml_cuda_mul_mat_q_swiglu_dense_try_fuse(ggml_backend_cuda_context & ctx, const ggml_cgraph * cgraph, int i);
+diff --git a/ggml/src/ggml-cuda/mmq.cuh b/ggml/src/ggml-cuda/mmq.cuh
+index 949fa5851..6dcc9ed69 100644
+--- a/ggml/src/ggml-cuda/mmq.cuh
++++ b/ggml/src/ggml-cuda/mmq.cuh
+@@ -13,6 +13,7 @@
+ 
+ #include "convert.cuh"
+ #include "mmq-config.cuh"
++#include "kernel-asm.cuh"
+ #include "unary.cuh"
+ 
+ #include <climits>
+@@ -1172,10 +1173,16 @@ static void launch_mul_mat_q_impl(ggml_backend_cuda_context & ctx, const mmq_arg
+     const float *   x_scale_arg    = has_gate ? nullptr : (const float *) args.fusion.x_scale;
+     const float *   gate_scale_arg = has_gate ? nullptr : (const float *) args.fusion.gate_scale;
+ 
++    // its machine code from ROCm 10.0.0, for the few kernels that have one (kernel-asm.cuh)
++    constexpr int asm_index = has_fusion || has_gate || prec_src1 != GGML_PREC_Q8 ? -1 : ggml_cuda_mmq_asm_index(type, J, fallback);
++    static_assert(asm_index < 0 || ggml_cuda_kernel_asm_args_match(kernel_asm_args_mmq, decltype(&mul_mat_q<type, J, fallback, prec_src1, has_fusion, has_gate>)(nullptr)),
++                  "mul_mat_q's arguments have changed: run kernel-asm/generate.py");
++    void * asm_kernel = asm_index >= 0 ? ggml_cuda_kernel_asm(id, asm_index) : nullptr;
++
+     if (has_fusion || has_gate || !ggml_cuda_mmq_get_stream_k(type, J, fallback, cc, prec_src1)) {
+         GGML_ASSERT((rows_innermost ? args.ntj : nti) <= 65535); // gridDim.y limit
+-        mul_mat_q<type, J, fallback, prec_src1, has_fusion, has_gate><<<block_nums_xy_tiling, block_dims, nbytes_shared, stream>>>
+-            (args.x, x_gate_arg, args.y, args.ids_dst, args.tile_spec, args.dst, nullptr, args.y_scale, glu_op_arg, glu_limit_arg,
++        ggml_cuda_kernel_asm_launch(mul_mat_q<type, J, fallback, prec_src1, has_fusion, has_gate>, asm_kernel, { block_nums_xy_tiling, block_dims, nbytes_shared, stream },
++             args.x, x_gate_arg, args.y, args.ids_dst, args.tile_spec, args.dst, nullptr, args.y_scale, glu_op_arg, glu_limit_arg,
+              x_scale_arg, gate_scale_arg,
+              blocks_per_ne00_fd, args.nrows_x, args.ncols_dst, args.stride_row_x, args.ncols_y, args.nrows_dst,
+              channel_ratio_fd, nchannels_y_fd, args.stride_channel_x, args.stride_channel_y, args.stride_channel_dst,
+@@ -1267,8 +1274,8 @@ static void launch_mul_mat_q_impl(ggml_backend_cuda_context & ctx, const mmq_arg
+         }
+     }
+ #endif // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+-    kernel<<<block_nums_stream_k, block_dims, nbytes_shared, stream>>>
+-        (args.x, x_gate_arg, args.y, args.ids_dst, args.tile_spec, args.dst, tmp_fixup.ptr,
++    ggml_cuda_kernel_asm_launch(kernel, asm_kernel, { block_nums_stream_k, block_dims, nbytes_shared, stream },
++         args.x, x_gate_arg, args.y, args.ids_dst, args.tile_spec, args.dst, tmp_fixup.ptr,
+          args.y_scale, glu_op_arg, glu_limit_arg, x_scale_arg, gate_scale_arg,
+          blocks_per_ne00_fd, args.nrows_x, args.ncols_dst, args.stride_row_x, args.ncols_y, args.nrows_dst,
+          channel_ratio_fd, nchannels_y_fd, args.stride_channel_x, args.stride_channel_y, args.stride_channel_dst,
 diff --git a/ggml/src/ggml-cuda/mmvf.cu b/ggml/src/ggml-cuda/mmvf.cu
 index ba280053e..c5ba13266 100644
 --- a/ggml/src/ggml-cuda/mmvf.cu
@@ -3956,10 +4086,10 @@ index 9bb394b78..e99658f1f 100644
      ggml_backend_cuda_context & ctx,
 diff --git a/ggml/src/ggml-cuda/mmvk.cu b/ggml/src/ggml-cuda/mmvk.cu
 new file mode 100644
-index 000000000..70e9cb7d0
+index 000000000..cb5378e59
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/mmvk.cu
-@@ -0,0 +1,554 @@
+@@ -0,0 +1,580 @@
 +// mmvk computes Q4_K / Q5_K / Q6_K / IQ4_XS through upstream's 32-value MMVQ dot products (vecdotq.cuh, mmvk_up_dot); on
 +// RDNA4 their dense forms, written for multi-row, multi-column verify kernels.  These opt-ins act on this file's device
 +// code only: MMVQ (mmvq.cu) keeps its own default.  Q8_0 goes through the same upstream dot product at MMVQ's own VDR,
@@ -4181,22 +4311,51 @@ index 000000000..70e9cb7d0
 +#pragma unroll
 +                for (int l = 0; l < 8; ++l) ya[c][l] = ((const int *) y->qs)[l];
 +            }
++            // The weights of all rows first (16 bytes of nibbles and the scale), then the arithmetic.  A row past the last one reads the last one again: its
++            // sums are never written.  (With a break at the first such row, ROCm 10.2's clang waited for each row's load before it issued the next one:
++            // IQ4_NL one column wide 6 % slower than with 10.0.)  More than 4 columns: row by row, the registers are needed for the activations.
++            constexpr bool batch = NC <= 4;
++            constexpr bool nv = T == GGML_TYPE_NVFP4;
++            static_assert(nv || T == GGML_TYPE_IQ4_NL || T == GGML_TYPE_MXFP4, "mmvk: type");
++            int qw[RW][4]; uint16_t scale[RW];
++            const auto load = [&] __device__ (const int r) {
++                const uint8_t * rowp = W + (int64_t) min(row0 + r, M - 1) * row_bytes;
++                const uint8_t * qs;
++                if constexpr (nv) {
++                    // the 32 values of q8_1 block u are half of NVFP4 block u / 2: its 16-value sub-blocks 2 (u & 1) and + 1, each
++                    // 8 bytes of nibbles (low nibble = value l, high = 8 + l) and a UE4M3 scale
++                    const block_nvfp4 * b = (const block_nvfp4 *) rowp + (u >> 1);
++                    qs = b->qs + 16 * (u & 1);
++                    __builtin_memcpy(&scale[r], b->d + 2 * (u & 1), 2);
++                } else if constexpr (T == GGML_TYPE_IQ4_NL) {
++                    // 16 bytes of nibbles per 32 values (low nibble = value l, high = 16 + l) through a 16-entry table
++                    const block_iq4_nl * b = (const block_iq4_nl *) rowp + u;
++                    qs = b->qs;
++                    __builtin_memcpy(&scale[r], &b->d, 2);
++                } else {
++                    const block_mxfp4 * b = (const block_mxfp4 *) rowp + u;
++                    qs = b->qs; scale[r] = b->e;
++                }
++#pragma unroll
++                for (int l = 0; l < 4; ++l) qw[r][l] = mmvk_ld32(qs + 4 * l);
++            };
++            if constexpr (batch) {
++#pragma unroll
++                for (int r = 0; r < RW; ++r) load(r);
++            }
 +#pragma unroll
 +            for (int r = 0; r < RW; ++r) {
-+                const int row = row0 + r;
-+                if (row >= M) break;
-+                const uint8_t * rowp = W + (int64_t) row * row_bytes;
-+                if constexpr (T == GGML_TYPE_NVFP4) {
-+                    // the 32 values of q8_1 block u are half of NVFP4 block u / 2: its 16-value sub-blocks 2 (u & 1) and + 1, each
-+                    // 8 bytes of nibbles (low nibble = value l, high = 8 + l) and a UE4M3 scale; per sub-block MMVQ's integer dot
-+                    // product and its float scale (vec_dot_nvfp4_q8_1)
-+                    const block_nvfp4 * b = (const block_nvfp4 *) rowp + (u >> 1);
++                if constexpr (!batch) {
++                    if (row0 + r >= M) break;
++                    load(r);
++                }
++                if constexpr (nv) {
++                    // per sub-block MMVQ's integer dot product and its float scale (vec_dot_nvfp4_q8_1)
 +#pragma unroll
 +                    for (int h = 0; h < 2; ++h) {
-+                        const int is = 2 * (u & 1) + h;
-+                        const int2 v0 = get_int_from_table_16(mmvk_ld32(b->qs + 8 * is),     kvalues_mxfp4);
-+                        const int2 v1 = get_int_from_table_16(mmvk_ld32(b->qs + 8 * is + 4), kvalues_mxfp4);
-+                        const float ds = ggml_cuda_ue4m3_to_fp32(b->d[is]);
++                        const int2 v0 = get_int_from_table_16(qw[r][2 * h + 0], kvalues_mxfp4);
++                        const int2 v1 = get_int_from_table_16(qw[r][2 * h + 1], kvalues_mxfp4);
++                        const float ds = ggml_cuda_ue4m3_to_fp32((uint8_t) (scale[r] >> (8 * h)));
 +#pragma unroll
 +                        for (int c = 0; c < NC; ++c) {
 +                            int s = ggml_cuda_dp4a(v0.x, ya[c][4 * h + 0], 0);
@@ -4207,19 +4366,16 @@ index 000000000..70e9cb7d0
 +                        }
 +                    }
 +                } else {
-+                    // 16 bytes of nibbles per 32 values (low nibble = value l, high = 16 + l) through a 16-entry table
-+                    const uint8_t * qs; const int8_t * table; float d;
++                    const int8_t * table; float d;
 +                    if constexpr (T == GGML_TYPE_IQ4_NL) {
-+                        const block_iq4_nl * b = (const block_iq4_nl *) rowp + u;
-+                        qs = b->qs; table = kvalues_iq4nl; d = __half2float(b->d);
++                        ggml_half h; __builtin_memcpy(&h, &scale[r], 2);
++                        table = kvalues_iq4nl; d = __half2float(h);
 +                    } else {
-+                        static_assert(T == GGML_TYPE_MXFP4, "mmvk: type");
-+                        const block_mxfp4 * b = (const block_mxfp4 *) rowp + u;
-+                        qs = b->qs; table = kvalues_mxfp4; d = ggml_cuda_e8m0_to_fp32(b->e) * 0.5f;
++                        table = kvalues_mxfp4; d = ggml_cuda_e8m0_to_fp32((uint8_t) scale[r]) * 0.5f;
 +                    }
 +                    int2 v[4];
 +#pragma unroll
-+                    for (int l = 0; l < 4; ++l) v[l] = get_int_from_table_16(mmvk_ld32(qs + 4 * l), table);
++                    for (int l = 0; l < 4; ++l) v[l] = get_int_from_table_16(qw[r][l], table);
 +#pragma unroll
 +                    for (int c = 0; c < NC; ++c) {
 +                        int s = 0;
@@ -5215,7 +5371,7 @@ index 000000000..0a1c54b1d
 +    }
 +}
 diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
-index 43567a946..99362ccc7 100644
+index 43567a946..cee659278 100644
 --- a/ggml/src/ggml-cuda/mmvq.cu
 +++ b/ggml/src/ggml-cuda/mmvq.cu
 @@ -1,11 +1,22 @@
@@ -6244,7 +6400,7 @@ index 43567a946..99362ccc7 100644
  void ggml_cuda_op_mul_mat_vec_q(
      ggml_backend_cuda_context & ctx,
      const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst, const char * src0_dd_i, const float * src1_ddf_i,
-@@ -1795,3 +2454,557 @@ void ggml_cuda_op_mul_mat_vec_q(
+@@ -1795,3 +2454,560 @@ void ggml_cuda_op_mul_mat_vec_q(
  
      GGML_UNUSED_VARS(src1, dst, src1_ddf_i, src1_ncols, src1_padded_row_size);
  }
@@ -6795,7 +6951,10 @@ index 43567a946..99362ccc7 100644
 +    // do not fuse the matmuls that few-row MMQ takes in ggml_cuda_mul_mat or ggml_cuda_mul_mat_id: the fold
 +    // elides a src1 producer (the GLU / gate / pair) that only the MMVQ kernel it was matched for would consume
 +    // in-kernel, and the few-row kernel reads that tensor from memory instead.
-+    if (ggml_cuda_should_use_mmq_few(src0, src1, tensor->op == GGML_OP_MUL_MAT_ID ? tensor->src[2] : nullptr, tensor, cc)) {
++    // mmvk comes before the few-row MMQ in ggml_cuda_mul_mat(), so a matmul mmvk takes is not one of them: the verify band
++    // (3..8 columns with a drafter) keeps its folds, which only pre-fill the Q8_1 activations that mmvk reads.
++    const bool mmvk = tensor->op == GGML_OP_MUL_MAT && ggml_cuda_mmvk_takes(src0, src1, dst);
++    if (!mmvk && ggml_cuda_should_use_mmq_few(src0, src1, tensor->op == GGML_OP_MUL_MAT_ID ? tensor->src[2] : nullptr, tensor, cc)) {
 +        return false;
 +    }
 +
@@ -9286,6 +9445,25 @@ index d99a1b614..aae95a0e4 100644
  
      const float d = __half2float(bq4->d) * __low2float(bq8_1[iqs/4].ds);
      return d * sumi;
+diff --git a/ggml/src/ggml-hip/CMakeLists.txt b/ggml/src/ggml-hip/CMakeLists.txt
+index 06bb7a229..c168b4e98 100644
+--- a/ggml/src/ggml-hip/CMakeLists.txt
++++ b/ggml/src/ggml-hip/CMakeLists.txt
+@@ -120,6 +120,14 @@ ggml_add_backend_library(ggml-hip
+ include(${CMAKE_CURRENT_SOURCE_DIR}/../ggml-cuda/kernel-asm.cmake)
+ ggml_cuda_kernel_asm(${CMAKE_CURRENT_SOURCE_DIR}/../ggml-cuda ggml-hip)
+ 
++# mmvf.cu without LTO on the device side, which is what ROCm 10.2's clang does by default (10.0's did not): with it, every mul_mat_vec_f of BF16 weights and
++# 3 or more columns computes the columns' addresses again in each iteration (8 columns: 198 instructions instead of 152).  The other files are the same or better with it.
++include(CheckCompilerFlag)
++check_compiler_flag(HIP -fno-offload-lto GGML_HIP_NO_OFFLOAD_LTO)
++if (GGML_HIP_NO_OFFLOAD_LTO)
++    set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/../ggml-cuda/mmvf.cu APPEND_STRING PROPERTY COMPILE_FLAGS " -fno-offload-lto")
++endif()
++
+ target_compile_options(ggml-hip PRIVATE "-include" "${CMAKE_CURRENT_SOURCE_DIR}/../ggml-cuda/device-pass.h")
+ 
+ # TODO: do not use CUDA definitions for HIP
 diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
 index c179c5a06..c74f98986 100644
 --- a/ggml/src/ggml.c
@@ -9620,11 +9798,56 @@ index 33a1f4b96..c9c3ced28 100644
      uint32_t n_outputs_max;   // max outputs supported by the context
      uint32_t n_outputs_max_per_seq;
      int32_t  n_threads;       // number of threads to use for generation
+diff --git a/src/llama-draft-head.h b/src/llama-draft-head.h
+new file mode 100644
+index 000000000..b1b6dee4d
+--- /dev/null
++++ b/src/llama-draft-head.h
+@@ -0,0 +1,31 @@
++#pragma once
++
++#include "ggml.h"
++#include "llama-batch.h"
++#include "llama-cparams.h"
++#include "llama-sampler.h"
++
++#include <map>
++
++// The vocabulary head of an MTP draft graph whose output rows are all sampled on the backend: its logits are read only by
++// the sampler chains in the graph and never copied to the host (needs_raw_logits in llama-context.cpp), so a backend may
++// score it approximately and recompute only the best candidates exactly.  The name tells it so ("dflash2_lm_head" is the
++// same for the DFlash2 draft selector; CUDA: FRANK_HEAD_INT2, see ggml-cuda/head-int2.cuh).
++static inline void llama_name_mtp_draft_head(
++        const llama_cparams & cparams, const llama_ubatch & ubatch, const std::map<llama_seq_id, llama_sampler *> & samplers,
++        ggml_tensor * logits) {
++    if (cparams.ctx_type != LLAMA_CONTEXT_TYPE_MTP || logits->op != GGML_OP_MUL_MAT) {
++        return;
++    }
++    for (uint32_t i = 0; i < ubatch.n_tokens; ++i) {
++        if (!ubatch.output[i]) {
++            continue;
++        }
++        for (int32_t s = 0; s < ubatch.n_seq_id[i]; ++s) {
++            if (samplers.find(ubatch.seq_id[i][s]) == samplers.end()) {
++                return;
++            }
++        }
++    }
++    ggml_set_name(logits, "mtp_lm_head");
++}
 diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
-index 182a86910..8e592363f 100644
+index 182a86910..0e1f1c7ab 100644
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
-@@ -659,12 +659,59 @@ void llm_graph_input_cls::set_input(const llama_ubatch * ubatch) {
+@@ -7,6 +7,7 @@
+ #include "llama-moe-cache.h"
+ #include "llama-batch.h"
+ #include "llama-cparams.h"
++#include "llama-draft-head.h"
+ #include "llama-sampler.h"
+ 
+ #include "llama-kv-cache.h"
+@@ -659,12 +660,59 @@ void llm_graph_input_cls::set_input(const llama_ubatch * ubatch) {
      }
  }
  
@@ -9689,7 +9912,7 @@ index 182a86910..8e592363f 100644
  
          // assuming copy destinations ALWAYS happen ONLY on the cells between head and head+n
          for (uint32_t i = 0; i < n_rs; ++i) {
-@@ -672,6 +719,10 @@ void llm_graph_input_rs::set_input(const llama_ubatch * ubatch) {
+@@ -672,6 +720,10 @@ void llm_graph_input_rs::set_input(const llama_ubatch * ubatch) {
          }
      }
  
@@ -9700,7 +9923,7 @@ index 182a86910..8e592363f 100644
      set_input_rep(mctx, ubatch);
  }
  
-@@ -1410,7 +1461,8 @@ void llm_graph_input_mem_hybrid::set_input(const llama_ubatch * ubatch) {
+@@ -1410,7 +1462,8 @@ void llm_graph_input_mem_hybrid::set_input(const llama_ubatch * ubatch) {
      // kv_rows and the mask stay unallocated if all attention layers have their own (e.g. qwen4exp QSA)
      mctx->get_attn()->set_input_attn_mask(inp_attn->self_attn_mask, ubatch, cparams.causal_attn);
  
@@ -9710,7 +9933,7 @@ index 182a86910..8e592363f 100644
  
      if (inp_rs->s_copy) {
          GGML_ASSERT(ggml_backend_buffer_is_host(inp_rs->s_copy->buffer));
-@@ -1459,11 +1511,8 @@ void llm_graph_input_mem_hybrid_k::set_input(const llama_ubatch * ubatch) {
+@@ -1459,11 +1512,8 @@ void llm_graph_input_mem_hybrid_k::set_input(const llama_ubatch * ubatch) {
          mctx->get_attn()->set_input_attn_mask(inp_attn->self_attn_mask, ubatch, cparams.causal_attn);
      }
  
@@ -9724,7 +9947,7 @@ index 182a86910..8e592363f 100644
  
          // assuming copy destinations ALWAYS happen ONLY on the cells between head and head+n
          for (uint32_t i = 0; i < n_rs; ++i) {
-@@ -1519,11 +1568,8 @@ void llm_graph_input_mem_hybrid_iswa::set_input(const llama_ubatch * ubatch) {
+@@ -1519,11 +1569,8 @@ void llm_graph_input_mem_hybrid_iswa::set_input(const llama_ubatch * ubatch) {
          attn_ctx->get_swa()->set_input_attn_mask(inp_attn->self_attn_mask_swa, ubatch, cparams.causal_attn);
      }
  
@@ -9738,7 +9961,7 @@ index 182a86910..8e592363f 100644
  
          // assuming copy destinations ALWAYS happen ONLY on the cells between head and head+n
          for (uint32_t i = 0; i < n_rs; ++i) {
-@@ -4426,6 +4472,16 @@ ggml_tensor * llm_graph_context::build_rs(
+@@ -4426,6 +4473,16 @@ ggml_tensor * llm_graph_context::build_rs(
      GGML_UNUSED(rs_size);
      ggml_tensor * states = ggml_reshape_2d(ctx0, s, state_size, s->ne[1]);
  
@@ -9755,7 +9978,7 @@ index 182a86910..8e592363f 100644
      // Clear a single state which will then be copied to the other cleared states.
      // Note that this is a no-op when the view is zero-sized.
      ggml_tensor * state_zero = ggml_view_1d(ctx0, states, state_size*(rs_zero >= 0), rs_zero*states->nb[1]*(rs_zero >= 0));
-@@ -4489,6 +4545,24 @@ static std::unique_ptr<llm_graph_input_rs> build_rs_inp_impl(
+@@ -4489,6 +4546,24 @@ static std::unique_ptr<llm_graph_input_rs> build_rs_inp_impl(
      inp->s_copy_main = ggml_view_1d(ctx0, inp->s_copy, n_seqs, 0);
      inp->s_copy_tail = ggml_view_1d(ctx0, inp->s_copy, n_rs - 1, inp->s_copy->nb[0]);
  
@@ -9780,7 +10003,7 @@ index 182a86910..8e592363f 100644
      inp->head = mctx_cur->get_head();
      inp->rs_z = mctx_cur->get_rs_z();
  
-@@ -4551,9 +4625,26 @@ ggml_tensor * llm_graph_context::build_rs(
+@@ -4551,9 +4626,26 @@ ggml_tensor * llm_graph_context::build_rs(
      // state: it still holds the n_rs - n_seqs extra states and copies no state of a single sequence ubatch
      ggml_tensor * state_copy = get_state_rows ? inp->s_copy_tail : from_cache ? inp->s_copy_rows : inp->s_copy;
  
@@ -9808,7 +10031,7 @@ index 182a86910..8e592363f 100644
  }
  
  void llm_graph_context::build_conv_state_store(
-@@ -4585,19 +4676,44 @@ void llm_graph_context::build_conv_state_store(
+@@ -4585,19 +4677,44 @@ void llm_graph_context::build_conv_state_store(
          return;
      }
  
@@ -9860,6 +10083,14 @@ index 182a86910..8e592363f 100644
  
      ggml_tensor * slot_order = ggml_view_1d(ctx0, s_slot_rev, Kw, ggml_row_size(GGML_TYPE_I32, K - Kw));
  
+@@ -5010,6 +5127,7 @@ void llm_graph_context::build_sampling() const {
+ 
+     // res->t_logits will contain logits for all tokens that want the logits calculated (logits=1 or output=1)
+     GGML_ASSERT(res->t_logits != nullptr && "missing t_logits tensor");
++    llama_name_mtp_draft_head(cparams, ubatch, samplers, res->t_logits);
+ 
+     // the padding row gives the chains without a row of the ubatch a valid input, even with no output at all
+     ggml_tensor * logits_t = ggml_pad(ctx0, res->t_logits, 0, 1, 0, 0);
 diff --git a/src/llama-graph.h b/src/llama-graph.h
 index f463b8e40..e9ea31668 100644
 --- a/src/llama-graph.h

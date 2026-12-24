@@ -1178,16 +1178,17 @@ index fcdda852a..8b03c3daa 100644
  // Each call dequantizes one super-block of QK_K values into y using the
 diff --git a/ggml/src/ggml-cuda/fattn-frank.cu b/ggml/src/ggml-cuda/fattn-frank.cu
 new file mode 100644
-index 000000000..72732305a
+index 000000000..a0b0a7af2
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/fattn-frank.cu
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,255 @@
 +#include "fattn-frank.cuh"
 +#include "fattn-q8r.cuh"
 +#include "lf-fa-fp8.cuh"
 +#include "fattn.cuh"
 +#include "convert.cuh"
 +
++#include <algorithm>
 +#include <cstring>
 +
 +// q8_0r K / V (BigOne's KV cache type): until a kernel of its own takes the op, the flash attention sees a copy of the
@@ -1386,12 +1387,62 @@ index 000000000..72732305a
 +        s.buf = nullptr;
 +    }
 +}
++
++// The split of the KV cache over blocks (FRANK_FA_SPLIT: on by default on RDNA4; 0 = off; unset with FRANK_ALL=0: off).
++//
++// The number of blocks was planned with the runtime's occupancy answer.  ROCm 10.0 counts half of a WGP's 128 KiB of LDS
++// there and 10.2 all of it, so the same kernel was split differently, and ran at another speed, with each of them -- and
++// neither answer is the fast one.  Measured on gfx1201 over heads of 64..512 dims, 1..8 query heads per KV head and 2K..64K
++// cells:
++//  - decode and verify batches (up to 8 rows): ROCm 10.0's answer is within a few percent of the best.  It is kept (LDS over
++//    64 KiB), so these batches give the same bits as before whatever the ROCm version.  Heads below 128 dims keep it at every
++//    batch size, and so do the tile kernels above 64 rows, where nothing else is faster.
++//  - larger batches: as many blocks as fit 88 KiB of LDS (4 per WGP at 128 dims, 2 at 256), 3 for the WMMA kernels at 512 dims.
++static bool ggml_cuda_fattn_split_on(const int cc) {
++    static const bool on = [] {
++        const char * e = getenv("FRANK_FA_SPLIT");
++        if (e != nullptr) {
++            return atoi(e) != 0;
++        }
++        const char * a = getenv("FRANK_ALL");
++        return !(a != nullptr && a[0] == '0' && a[1] == '\0');
++    }();
++    return on && GGML_CUDA_CC_IS_RDNA4(cc);
++}
++
++int ggml_cuda_fattn_blocks_per_sm(const int cc, const ggml_tensor * dst, const bool stream_k, const size_t nbytes_lds, const int queried) {
++    if (!ggml_cuda_fattn_split_on(cc) || nbytes_lds == 0) {
++        return queried;
++    }
++    const int64_t head = dst->src[0]->ne[0], n_q = dst->src[0]->ne[1];
++    if (n_q <= 8 || head < 128 || (!stream_k && n_q > 64)) {
++        return std::min(queried, std::max(1, (int) (64*1024/nbytes_lds)));
++    }
++    return stream_k && head == 512 ? 3 : std::max(1, (int) (88*1024/nbytes_lds));
++}
++
++// One block a tile when the tiles fill the waves (90 %; 75 % for 64-dim heads that need more than one wave), else one wave
++// of blocks, rounded down to a multiple of the tiles when that leaves out at most a quarter of it: with the same number of
++// blocks for every tile the partial results are combined by the cheap kernel.  (The official rule rounds down only within
++// 5 %, splits below 75 % and always splits 64-dim heads.)
++int ggml_cuda_fattn_split_blocks(const int cc, const ggml_tensor * dst, const int max_blocks, const int ntiles_dst, const int ntiles_KV) {
++    const int64_t head = dst->src[0]->ne[0];
++    if (!ggml_cuda_fattn_split_on(cc) || (head < 128 && head != 64)) {
++        return 0;
++    }
++    const int waves = (ntiles_dst + max_blocks - 1)/max_blocks;
++    if (100*ntiles_dst >= (head == 64 && waves > 1 ? 75 : 90)*max_blocks*waves) {
++        return ntiles_dst;
++    }
++    const int nblocks = std::min(max_blocks, ntiles_KV*ntiles_dst), rounded = nblocks/ntiles_dst*ntiles_dst;
++    return rounded > 0 && 100*(nblocks - rounded) <= (head == 64 ? 5 : 25)*nblocks ? rounded : nblocks;
++}
 diff --git a/ggml/src/ggml-cuda/fattn-frank.cuh b/ggml/src/ggml-cuda/fattn-frank.cuh
 new file mode 100644
-index 000000000..2338abcfc
+index 000000000..e4640fa6b
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/fattn-frank.cuh
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,54 @@
 +#pragma once
 +
 +#include "common-context.cuh"
@@ -1438,12 +1489,20 @@ index 000000000..2338abcfc
 +
 +// the context is freed: print the census (FRANK_FA_KQ_BLOCKS_CENSUS=1) and free the shared bitmap
 +void ggml_cuda_fattn_kq_blocks_free(ggml_backend_cuda_context & ctx);
++
++// How the attention kernels of fattn-own-common.cuh split the KV cache over blocks on RDNA4 (FRANK_FA_SPLIT, fattn-frank.cu).
++// The blocks per SM the split is planned with: `nbytes_lds` is the LDS of one block, `queried` the runtime's occupancy answer
++// (which differs between ROCm versions).
++int ggml_cuda_fattn_blocks_per_sm(int cc, const ggml_tensor * dst, bool stream_k, size_t nbytes_lds, int queried);
++// The blocks of a WMMA launch over `ntiles_dst` output tiles, `max_blocks` in one wave: ntiles_dst = one block a tile; more =
++// the KV cache split over blocks; 0 = no rule of ours, the caller's applies.
++int ggml_cuda_fattn_split_blocks(int cc, const ggml_tensor * dst, int max_blocks, int ntiles_dst, int ntiles_KV);
 diff --git a/ggml/src/ggml-cuda/fattn-own-common.cuh b/ggml/src/ggml-cuda/fattn-own-common.cuh
 new file mode 100644
-index 000000000..8abcca2d6
+index 000000000..cb66b5eab
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/fattn-own-common.cuh
-@@ -0,0 +1,2114 @@
+@@ -0,0 +1,2162 @@
 +// Code copied or modified from llama.cpp (https://github.com/ggml-org/llama.cpp, commit 0c93da0d7), MIT License,
 +// Copyright (c) 2023-2026 The ggml authors, and from rdna-boosts r453 (tag v18-8e821c729-r453,
 +// https://github.com/stew675/llama-cpp-rdna-boosts), MIT License, Copyright (c) 2026 stew675 and the rdna-boosts contributors.
@@ -1452,6 +1511,7 @@ index 000000000..8abcca2d6
 +#include "common-arch.cuh"
 +#include "common-context.cuh"
 +#include "common-launch.cuh"
++#include "kernel-asm.cuh"
 +#include "common-fastdiv.cuh"
 +#include "common-math.cuh"
 +#include "common-reduce.cuh"
@@ -1464,6 +1524,9 @@ index 000000000..8abcca2d6
 +#include "fattn-frank.cuh"
 +
 +#include <cstdint>
++#include <tuple>
++#include <type_traits>
++#include <utility>
 +
 +namespace fattn_own {
 +
@@ -1741,6 +1804,23 @@ index 000000000..8abcca2d6
 +    }
 +}
 +
++// The 4-bit codes of the 8-element chunk starting at element `off` of a q4_0 / q5_1 / iq4_nl block, one per byte: element (base + j) of the
++// low half (0..15) is the low nibble of byte j, of the high half (16..31) the high nibble, and a chunk lies in one half.  The 8 bytes are fetched
++// as two words.  (Fetched byte by byte, and the iq4_nl table read from memory, ROCm 10.2's clang made up to 1.4 times slower code of these
++// loaders than 10.0's; this way its code is the faster one, a few 256-dim q4_0 prefill kernels aside.)
++static __device__ __forceinline__ void ggml_cuda_fattn_load_nibbles(const char * const __restrict__ qs, const int off, uint32_t (& n)[GGML_CUDA_FA_Q8_CHUNK/4]) {
++    ggml_cuda_memcpy_1<GGML_CUDA_FA_Q8_CHUNK, 2>(n, qs + (off & 15));
++    const int shift = (off >> 2) & 4;
++#pragma unroll
++    for (int w = 0; w < GGML_CUDA_FA_Q8_CHUNK/4; ++w) {
++        n[w] = (n[w] >> shift) & 0x0F0F0F0Fu;
++    }
++}
++
++static __device__ __forceinline__ float ggml_cuda_fattn_byte(const uint32_t (& n)[GGML_CUDA_FA_Q8_CHUNK/4], const int e) {
++    return (float) ((n[e/4] >> (8*(e % 4))) & 0xFFu);
++}
++
 +// Dequantize the GGML_CUDA_FA_Q8_CHUNK elements starting at element `el` of a q4_0 row into
 +// GGML_CUDA_FA_Q8_CHUNK/2 half2.  `el` must be a multiple of GGML_CUDA_FA_Q8_CHUNK.  Same arithmetic
 +// as convert.cu's dequantize_block_q4_0: d and dm are FP32 and each value is a single F16 rounding of
@@ -1750,27 +1830,20 @@ index 000000000..8abcca2d6
 +        const char * const __restrict__ row, const int el, half2 * const __restrict__ dst) {
 +    static_assert(sizeof(block_q4_0) == QK4_0/2 + 2, "bad block_q4_0");
 +
-+    const int blk = el / QK4_0;
-+    const int off = el % QK4_0;
-+    const char * bp = row + (size_t) blk*sizeof(block_q4_0);
++    const char * bp = row + (size_t) (el / QK4_0)*sizeof(block_q4_0);
 +
 +    half d_h;
 +    ggml_cuda_memcpy_1<sizeof(half), 2>(&d_h, bp);
 +    const float d  = __half2float(d_h);
 +    const float dm = -8.0f*d;
 +
-+    // An 8-element chunk is entirely in the low half (elements 0..15) or the high half (16..31);
-+    // within a half, element (base + j) takes nibble j of byte j.
-+    const int lo   = off < QK4_0/2;
-+    const int base = lo ? off : off - QK4_0/2;
-+    const uint8_t * qs = (const uint8_t *) (bp + sizeof(half));
++    uint32_t n[GGML_CUDA_FA_Q8_CHUNK/4];
++    ggml_cuda_fattn_load_nibbles(bp + sizeof(half), el % QK4_0, n);
 +
 +#pragma unroll
 +    for (int l = 0; l < GGML_CUDA_FA_Q8_CHUNK/2; ++l) {
-+        const uint8_t b0 = qs[base + 2*l + 0];
-+        const uint8_t b1 = qs[base + 2*l + 1];
-+        const float v0 = d * (lo ? (b0 & 0x0F) : (b0 >> 4)) + dm;
-+        const float v1 = d * (lo ? (b1 & 0x0F) : (b1 >> 4)) + dm;
++        const float v0 = d * ggml_cuda_fattn_byte(n, 2*l + 0) + dm;
++        const float v1 = d * ggml_cuda_fattn_byte(n, 2*l + 1) + dm;
 +        dst[l] = make_half2(__float2half(v0), __float2half(v1));
 +    }
 +}
@@ -1781,30 +1854,30 @@ index 000000000..8abcca2d6
 +        const char * const __restrict__ row, const int el, half2 * const __restrict__ dst) {
 +    static_assert(sizeof(block_q5_1) == 2*sizeof(half) + sizeof(uint32_t) + QK5_1/2, "bad block_q5_1");
 +
-+    const int blk = el / QK5_1;
 +    const int off = el % QK5_1;
-+    const char * bp = row + (size_t) blk*sizeof(block_q5_1);
++    const char * bp = row + (size_t) (el / QK5_1)*sizeof(block_q5_1);
 +
-+    half d_h, m_h;
-+    ggml_cuda_memcpy_1<sizeof(half), 2>(&d_h, bp);
-+    ggml_cuda_memcpy_1<sizeof(half), 2>(&m_h, bp + sizeof(half));
-+    const float d = __half2float(d_h);
-+    const float m = __half2float(m_h);
++    half2 dm_h;
++    ggml_cuda_memcpy_1<sizeof(half2), 2>(&dm_h, bp);
++    const float d = __half2float(__low2half(dm_h));
++    const float m = __half2float(__high2half(dm_h));
 +
 +    uint32_t qh;
 +    ggml_cuda_memcpy_1<sizeof(uint32_t), 2>(&qh, bp + 2*sizeof(half));
 +
-+    const int lo   = off < QK5_1/2;
-+    const int base = lo ? off : off - QK5_1/2;
-+    // The 5th bit of element e is qh bit e in both halves.
-+    const uint8_t * qs = (const uint8_t *) (bp + 2*sizeof(half) + sizeof(uint32_t));
++    uint32_t n[GGML_CUDA_FA_Q8_CHUNK/4];
++    ggml_cuda_fattn_load_nibbles(bp + 2*sizeof(half) + sizeof(uint32_t), off, n);
++#pragma unroll
++    for (int w = 0; w < GGML_CUDA_FA_Q8_CHUNK/4; ++w) {
++        // bits 0..3 of b to bit 4 of bytes 0..3
++        const uint32_t b = (qh >> (off + 4*w)) & 0xFu;
++        n[w] |= ((b * 0x00204081u) & 0x01010101u) << 4;
++    }
 +
 +#pragma unroll
 +    for (int l = 0; l < GGML_CUDA_FA_Q8_CHUNK/2; ++l) {
-+        const uint8_t b0 = qs[base + 2*l + 0];
-+        const uint8_t b1 = qs[base + 2*l + 1];
-+        const float f0 = (float) ((lo ? (b0 & 0x0F) : (b0 >> 4)) | (((qh >> (off + 2*l + 0)) & 1) << 4));
-+        const float f1 = (float) ((lo ? (b1 & 0x0F) : (b1 >> 4)) | (((qh >> (off + 2*l + 1)) & 1) << 4));
++        const float f0 = ggml_cuda_fattn_byte(n, 2*l + 0);
++        const float f1 = ggml_cuda_fattn_byte(n, 2*l + 1);
 +        dst[l] = make_half2(__float2half(f0 * d + m), __float2half(f1 * d + m));
 +    }
 +}
@@ -1815,24 +1888,37 @@ index 000000000..8abcca2d6
 +        const char * const __restrict__ row, const int el, half2 * const __restrict__ dst) {
 +    static_assert(sizeof(block_iq4_nl) == sizeof(half) + QK4_NL/2, "bad block_iq4_nl");
 +
-+    const int blk = el / QK4_NL;
-+    const int off = el % QK4_NL;
-+    const char * bp = row + (size_t) blk*sizeof(block_iq4_nl);
++    const char * bp = row + (size_t) (el / QK4_NL)*sizeof(block_iq4_nl);
 +
 +    half d_h;
 +    ggml_cuda_memcpy_1<sizeof(half), 2>(&d_h, bp);
 +    const float d = __half2float(d_h);
 +
-+    const int lo   = off < QK4_NL/2;
-+    const int base = lo ? off : off - QK4_NL/2;
-+    const uint8_t * qs = (const uint8_t *) (bp + sizeof(half));
++    uint32_t n[GGML_CUDA_FA_Q8_CHUNK/4];
++    ggml_cuda_fattn_load_nibbles(bp + sizeof(half), el % QK4_NL, n);
++
++#if defined(GGML_USE_HIP)
++    // kvalues_iq4nl + 127 as four words of constants, looked up in registers: two 8-entry halves, then the code's top bit picks one.  d has 11
++    // significant bits, so d * (value + 127) - 127 * d is d * value exactly.
++    const float dm = -127.0f*d;
++#pragma unroll
++    for (int w = 0; w < GGML_CUDA_FA_Q8_CHUNK/4; ++w) {
++        const uint32_t idx  = n[w] & 0x07070707u;
++        const uint32_t low  = ggml_hip_perm(0x75695C4Eu, 0x3E2C1700u, idx);
++        const uint32_t high = ggml_hip_perm(0xF0D8C4B4u, 0xA5988C80u, idx);
++        n[w] = ggml_hip_perm(high, low, 0x03020100u | ((n[w] & 0x08080808u) >> 1));
++    }
++#endif // defined(GGML_USE_HIP)
 +
 +#pragma unroll
 +    for (int l = 0; l < GGML_CUDA_FA_Q8_CHUNK/2; ++l) {
-+        const uint8_t b0 = qs[base + 2*l + 0];
-+        const uint8_t b1 = qs[base + 2*l + 1];
-+        const float v0 = d * (float) kvalues_iq4nl[lo ? (b0 & 0x0F) : (b0 >> 4)];
-+        const float v1 = d * (float) kvalues_iq4nl[lo ? (b1 & 0x0F) : (b1 >> 4)];
++#if defined(GGML_USE_HIP)
++        const float v0 = d * ggml_cuda_fattn_byte(n, 2*l + 0) + dm;
++        const float v1 = d * ggml_cuda_fattn_byte(n, 2*l + 1) + dm;
++#else
++        const float v0 = d * (float) kvalues_iq4nl[(n[l/2] >> (16*(l % 2) + 0)) & 0x0F];
++        const float v1 = d * (float) kvalues_iq4nl[(n[l/2] >> (16*(l % 2) + 8)) & 0x0F];
++#endif // defined(GGML_USE_HIP)
 +        dst[l] = make_half2(__float2half(v0), __float2half(v1));
 +    }
 +}
@@ -2781,7 +2867,7 @@ index 000000000..8abcca2d6
 +    const int nwarps, const size_t nbytes_shared,
 +    const int nbatch_fa, const bool need_f16_K, const bool need_f16_V, const bool stream_k, const bool use_sparse,
 +    const int kv_native_cap_K = FATTN_KV_NATIVE_PER_OPERAND, const int kv_native_cap_V = FATTN_KV_NATIVE_PER_OPERAND,
-+    const int warp_size = WARP_SIZE, const bool async_kv_preload = false
++    const int warp_size = WARP_SIZE, const bool async_kv_preload = false, void * asm_kernel = nullptr
 +) {
 +    constexpr int ncols = ncols1 * ncols2;
 +
@@ -3245,8 +3331,27 @@ index 000000000..8abcca2d6
 +
 +    const dim3 block_dim(warp_size, nwarps, 1);
 +    int max_blocks_per_sm = 1; // Max. number of active blocks limited by occupancy.
++#if defined(GGML_USE_HIP)
++    if (asm_kernel != nullptr) {
++        CUDA_CHECK(hipModuleOccupancyMaxActiveBlocksPerMultiprocessor(&max_blocks_per_sm, (hipFunction_t) asm_kernel, block_dim.x * block_dim.y * block_dim.z, nbytes_shared));
++    } else
++#endif // defined(GGML_USE_HIP)
 +    CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&max_blocks_per_sm, fattn_kernel, block_dim.x * block_dim.y * block_dim.z, nbytes_shared));
 +    GGML_ASSERT(max_blocks_per_sm > 0);
++    // how many blocks per SM the KV split below is planned with (FRANK_FA_SPLIT, fattn-frank.cu)
++    size_t nbytes_lds = nbytes_shared;
++#if defined(GGML_USE_HIP)
++    if (asm_kernel != nullptr) {
++        int n = 0;
++        CUDA_CHECK(hipFuncGetAttribute(&n, HIP_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES, (hipFunction_t) asm_kernel));
++        nbytes_lds += n;
++    } else {
++        hipFuncAttributes attr;
++        CUDA_CHECK(hipFuncGetAttributes(&attr, (const void *) fattn_kernel));
++        nbytes_lds += attr.sharedSizeBytes;
++    }
++#endif // defined(GGML_USE_HIP)
++    max_blocks_per_sm = ggml_cuda_fattn_blocks_per_sm(cc, KQV, stream_k, nbytes_lds, max_blocks_per_sm);
 +    int parallel_blocks = max_blocks_per_sm;
 +
 +    const int64_t n_kv = use_sparse ? n_kv_max : n_kv_cols;
@@ -3302,6 +3407,8 @@ index 000000000..8abcca2d6
 +            const int P = ggml_cuda_fattn_band_wmma_split(dst, ntiles_z_gqa * K->ne[2] * Q->ne[3], nwarps);
 +            blocks_num.x = ntiles_dst;
 +            blocks_num.y = P;
++        } else if (const int nblocks_own = ggml_cuda_fattn_split_blocks(cc, KQV, max_blocks, ntiles_dst, ntiles_KV)) {
++            blocks_num.x = nblocks_own;
 +        } else if(use_stream_k) {
 +            const int nblocks_stream_k_raw = std::min(max_blocks, ntiles_KV*ntiles_dst);
 +            // Round down to a multiple of ntiles_dst so that each output tile gets the same number of blocks (avoids fixup).
@@ -3465,7 +3572,7 @@ index 000000000..8abcca2d6
 +                                 n_kv_cols, &kv_stage.K, &kv_stage.V, &kv_stage.n_rows);
 +
 +    ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(blocks_num, block_dim, nbytes_shared, main_stream);
-+    ggml_cuda_kernel_launch(fattn_kernel, launch_params,
++    ggml_cuda_kernel_asm_launch(fattn_kernel, asm_kernel, launch_params,
 +        (const float2 *) Q->data,
 +        K_data,
 +        V_data,
@@ -4296,12 +4403,27 @@ index 000000000..1c6ccd142
 +DECL_FATTN_MMA_F16_CASE(256, 256, 32, 1, GGML_TYPE_F16, GGML_TYPE_F16);
 +
 +} // namespace fattn_own
+diff --git a/ggml/src/ggml-cuda/fattn-own-instances/fattn-own-mma-f16-ncols1_32-ncols2_2-no_true16.cu b/ggml/src/ggml-cuda/fattn-own-instances/fattn-own-mma-f16-ncols1_32-ncols2_2-no_true16.cu
+new file mode 100644
+index 000000000..cf01794ae
+--- /dev/null
++++ b/ggml/src/ggml-cuda/fattn-own-instances/fattn-own-mma-f16-ncols1_32-ncols2_2-no_true16.cu
+@@ -0,0 +1,9 @@
++// This file has been autogenerated by generate_fattn_own.py, do not edit manually.
++
++#include "../fattn-own-mma.cuh"
++
++namespace fattn_own {
++
++DECL_FATTN_MMA_F16_CASE(256, 256, 32, 2, GGML_TYPE_F16, GGML_TYPE_F16);
++
++} // namespace fattn_own
 diff --git a/ggml/src/ggml-cuda/fattn-own-instances/fattn-own-mma-f16-ncols1_32-ncols2_2.cu b/ggml/src/ggml-cuda/fattn-own-instances/fattn-own-mma-f16-ncols1_32-ncols2_2.cu
 new file mode 100644
-index 000000000..adaef9f85
+index 000000000..ca1fcb5a8
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/fattn-own-instances/fattn-own-mma-f16-ncols1_32-ncols2_2.cu
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,16 @@
 +// This file has been autogenerated by generate_fattn_own.py, do not edit manually.
 +
 +#include "../fattn-own-mma.cuh"
@@ -4315,7 +4437,6 @@ index 000000000..adaef9f85
 +DECL_FATTN_MMA_F16_CASE(96, 96, 32, 2, GGML_TYPE_F16, GGML_TYPE_F16);
 +DECL_FATTN_MMA_F16_CASE(112, 112, 32, 2, GGML_TYPE_F16, GGML_TYPE_F16);
 +DECL_FATTN_MMA_F16_CASE(128, 128, 32, 2, GGML_TYPE_F16, GGML_TYPE_F16);
-+DECL_FATTN_MMA_F16_CASE(256, 256, 32, 2, GGML_TYPE_F16, GGML_TYPE_F16);
 +DECL_FATTN_MMA_F16_CASE(512, 512, 32, 2, GGML_TYPE_F16, GGML_TYPE_F16);
 +
 +} // namespace fattn_own
@@ -6126,10 +6247,10 @@ index 000000000..7275b62e1
 +} // namespace fattn_own
 diff --git a/ggml/src/ggml-cuda/fattn-own-instances/generate_fattn_own.py b/ggml/src/ggml-cuda/fattn-own-instances/generate_fattn_own.py
 new file mode 100755
-index 000000000..c267a805c
+index 000000000..b64d49f12
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/fattn-own-instances/generate_fattn_own.py
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,133 @@
 +#!/usr/bin/env python3
 +# Code copied or modified from llama.cpp (https://github.com/ggml-org/llama.cpp, commit 0c93da0d7), MIT License,
 +# Copyright (c) 2023-2026 The ggml authors, and from rdna-boosts r453 (tag v18-8e821c729-r453,
@@ -6158,6 +6279,12 @@ index 000000000..c267a805c
 +# Heads only MoE models use (192: MiMo-V2.5, 320: Mistral Small 4): the typed (non-f16) pairs leave them out -- the
 +# dispatch sends them to the f16-f16 instance (ggml_cuda_fattn_mma_typed_head in fattn-own-rdna.cuh).
 +MMA_F16_ONLY_HEADS = (192, 320)
++
++# MMA instances that ROCm's clang compiles to faster code without RDNA4's true 16-bit registers (real-true16): (type, ncols1, ncols2) -> head sizes.
++# They get a translation unit of their own, "...-no_true16.cu", which fattn-own.cmake compiles with that feature off.  The f16 32 x 2 prefill kernel
++# at head 256 (GQA 2 and 5..7: Qwen3.8-27B with an f16 cache) spills its accumulators, and there it takes 24 % less time (ROCm 10.0.0, gfx1201; 10.2.0 gains
++# too); the other head sizes of that unit do not gain (64: 3-4 % slower), so they stay.  To be measured again when the ROCm version changes.
++MMA_NO_TRUE16 = {("GGML_TYPE_F16", 32, 2): (256,)}
 +
 +HEADER = "// This file has been autogenerated by generate_fattn_own.py, do not edit manually.\n\n"
 +NS_BEGIN = "\nnamespace fattn_own {\n\n"
@@ -6218,6 +6345,7 @@ index 000000000..c267a805c
 +                continue
 +            ncols1 = ncols // ncols2
 +            cases = ""
++            cases_no_true16 = ""
 +            for head_size_kq in HEAD_SIZES_KQ:
 +                if not f16_pair and head_size_kq in MMA_F16_ONLY_HEADS:
 +                    continue
@@ -6231,8 +6359,14 @@ index 000000000..c267a805c
 +                if head_size_kq not in (192, 320) and ncols2 in (16, 32):
 +                    continue
 +                head_size_v = HEAD_SIZES_V_OVERRIDE.get(head_size_kq, head_size_kq)
-+                cases += SOURCE_FATTN_MMA_CASE.format(ncols1=ncols1, ncols2=ncols2, head_size_kq=head_size_kq,
-+                                                      head_size_v=head_size_v, type_k=type_k, type_v=type_v)
++                case = SOURCE_FATTN_MMA_CASE.format(ncols1=ncols1, ncols2=ncols2, head_size_kq=head_size_kq,
++                                                    head_size_v=head_size_v, type_k=type_k, type_v=type_v)
++                if head_size_kq in MMA_NO_TRUE16.get((type_k, ncols1, ncols2), ()):
++                    cases_no_true16 += case
++                else:
++                    cases += case
++            if cases_no_true16:
++                write(f"fattn-own-mma-{tk}-ncols1_{ncols1}-ncols2_{ncols2}-no_true16.cu", "fattn-own-mma.cuh", cases_no_true16)
 +            if not cases:
 +                continue # only MoE heads in this TU: the typed pairs have none of them
 +            write(f"fattn-own-mma-{tk}-ncols1_{ncols1}-ncols2_{ncols2}.cu", "fattn-own-mma.cuh", cases)
@@ -6252,10 +6386,10 @@ index 000000000..c267a805c
 +              SOURCE_FATTN_MMA_BAND_WIDE_FETCH_AHEAD.format(type_k=type_k, type_v=type_v))
 diff --git a/ggml/src/ggml-cuda/fattn-own-mma.cuh b/ggml/src/ggml-cuda/fattn-own-mma.cuh
 new file mode 100644
-index 000000000..3ec2bd506
+index 000000000..1a885519b
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/fattn-own-mma.cuh
-@@ -0,0 +1,3243 @@
+@@ -0,0 +1,3256 @@
 +// Code copied or modified from llama.cpp (https://github.com/ggml-org/llama.cpp, commit 0c93da0d7), MIT License,
 +// Copyright (c) 2023-2026 The ggml authors, and from rdna-boosts r453 (tag v18-8e821c729-r453,
 +// https://github.com/stew675/llama-cpp-rdna-boosts), MIT License, Copyright (c) 2026 stew675 and the rdna-boosts contributors.
@@ -6269,10 +6403,13 @@ index 000000000..3ec2bd506
 +#include "cp-async.cuh"
 +#include "mma.cuh"
 +#include "fattn-own-common.cuh"
++#include "kernel-asm.cuh"
 +
 +namespace fattn_own {
 +
 +using namespace ggml_cuda_mma;
++
++static_assert(ggml_cuda_kernel_asm_args_match(kernel_asm_args_fattn, fattn_kernel_t(nullptr)), "the kernel's arguments have changed: run kernel-asm/generate.py");
 +
 +// Config options for the MMA kernel.
 +// Should not affect results, only speed/register pressure/shared memory use.
@@ -6819,7 +6956,12 @@ index 000000000..3ec2bd506
 +                    const char * const __restrict__ row =
 +                        fattn_kv_row(KV, stage, n_stage, i_KV) + (size_t) i_KV*stride_KV;
 +                    const int el = el_off + k*h2_per_chunk*2;
-+                    if constexpr (type_KV == GGML_TYPE_Q8_0) {
++                    if constexpr (type_KV == GGML_TYPE_Q8_0 && nbatch_fa == 32 && stride_tile > 128) {
++                        // 512-dim heads (the widest batches of all): packed until the conversion, ROCm 10.2's clang makes 20 % slower code of the bytes
++                        ggml_cuda_fattn_q8_0_chunk_raw raw;
++                        ggml_cuda_fattn_load_q8_0_chunk(row, el, raw);
++                        ggml_cuda_fattn_convert_q8_0_chunk(raw, tmp);
++                    } else if constexpr (type_KV == GGML_TYPE_Q8_0) {
 +                        ggml_cuda_fattn_dequantize_q8_0_chunk(row, el, tmp);
 +                    } else if constexpr (type_KV == GGML_TYPE_Q4_0) {
 +                        ggml_cuda_fattn_dequantize_q4_0_chunk(row, el, tmp);
@@ -9400,9 +9542,14 @@ index 000000000..3ec2bd506
 +        type_K == GGML_TYPE_BF16 ? FATTN_KV_NATIVE_BF16 : ggml_cuda_fattn_native_type_from_kernel<type_K>();
 +    constexpr int kv_native_cap_V =
 +        type_V == GGML_TYPE_BF16 ? FATTN_KV_NATIVE_BF16 : ggml_cuda_fattn_native_type_from_kernel<type_V>();
++    void * asm_kernel = nullptr;
++    constexpr int asm_index = type_K == type_V && !band_wide ? ggml_cuda_fattn_own_asm_index(type_K, DKQ, DV, ncols1, ncols2) : -1;
++    if (asm_index >= 0 && logit_softcap == 0.0f && !use_sparse) {
++        asm_kernel = ggml_cuda_kernel_asm(ctx.device, asm_index);
++    }
 +    launch_fattn<DV, ncols1, ncols2, char, char>
 +        (ctx, dst, fattn_kernel, nwarps, nbytes_shared_total, nbatch_fa, true, true, true, use_sparse,
-+         kv_native_cap_K, kv_native_cap_V, warp_size_host, async_kv_preload);
++         kv_native_cap_K, kv_native_cap_V, warp_size_host, async_kv_preload, asm_kernel);
 +}
 +
 +
@@ -9501,10 +9648,10 @@ index 000000000..3ec2bd506
 +} // namespace fattn_own
 diff --git a/ggml/src/ggml-cuda/fattn-own-rdna.cuh b/ggml/src/ggml-cuda/fattn-own-rdna.cuh
 new file mode 100644
-index 000000000..53241f962
+index 000000000..eb5aca761
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/fattn-own-rdna.cuh
-@@ -0,0 +1,752 @@
+@@ -0,0 +1,772 @@
 +// Code copied or modified from rdna-boosts r453 (tag v18-8e821c729-r453,
 +// https://github.com/stew675/llama-cpp-rdna-boosts), MIT License, Copyright (c) 2026 stew675 and the rdna-boosts contributors.
 +// RDNA/ROCm flash-attention predicates: the native-KV staging policy and selectors, and
@@ -10108,6 +10255,26 @@ index 000000000..53241f962
 +
 +static constexpr int64_t GGML_CUDA_FATTN_BAND_H256_WORK = 20000;
 +
++// While the server verifies drafts (the flag mmvk reads) most steps are 4..8 rows wide, and there the tile kernel's time grows
++// with every row while the band's does not, so the gate above is far too high for them: gfx1201, 4 KV heads, GQA 6, us per op tile / band,
++// q8_0 K / V: width 4 58 / 39 at 2048 cells, 105 / 50 at 4096, 195 / 65 at 8192; width 6 83 / 52, 152 / 75, 286 / 101; f16: width 4 44 / 38,
++// 76 / 49, 145 / 62.  A step of one token loses 7-15 us there (39 / 46 at 4096 cells, q8_0) until about 8192 cells.  So with
++// drafts the band starts at cells x passes saved >= 4096 and at least 2048 cells: 2048 for GQA 5..7, 4096 for GQA 8 and 12 (width 4 crosses
++// there with 2 KV heads, earlier with 4).  Every width 1..8 takes it, so decode and verify still run one kernel at a given cache length.
++// FRANK_FA_BAND_H256_SPEC: unset = on (off with FRANK_ALL=0), 0 = off (the gate above only), 3 = without the speculative-decoding flag (for
++// programs that do not set it: llama-bench, state_swap, test-backend-ops -- a measurement arm).
++static inline bool ggml_cuda_fattn_band_h256_spec(const ggml_tensor * K, const int64_t saving) {
++    static const int v = []() {
++        const char * env = getenv("FRANK_FA_BAND_H256_SPEC");
++        if (env != nullptr) {
++            return atoi(env);
++        }
++        const char * a = getenv("FRANK_ALL");
++        return (a != nullptr && a[0] == '0' && a[1] == '\0') ? 0 : -1;
++    }();
++    return v != 0 && (v == 3 || ::ggml_cuda_spec_decoding_on()) && K->ne[1] >= 2048 && K->ne[1]*saving >= 4096;
++}
++
 +static inline bool ggml_cuda_fattn_band_wmma_h256_applies(const ggml_tensor * K, const int gqa_ratio) {
 +    const int forced = ggml_cuda_fattn_band_wmma_h256_env();
 +    if (forced == 0) {
@@ -10119,7 +10286,7 @@ index 000000000..53241f962
 +    const int64_t passes_tile = ggml_cuda_fattn_band_passes_tile(gqa_ratio);
 +    const int64_t passes_band = ggml_cuda_fattn_band_passes_band(gqa_ratio);
 +    const int64_t saving      = std::max<int64_t>(1, passes_tile - passes_band);
-+    return K != nullptr && K->ne[1]*saving >= GGML_CUDA_FATTN_BAND_H256_WORK;
++    return K != nullptr && (K->ne[1]*saving >= GGML_CUDA_FATTN_BAND_H256_WORK || ggml_cuda_fattn_band_h256_spec(K, saving));
 +}
 +
 +// GQA 1..4 and 8 with 128-dim heads and an F16 cache: the tile kernel folds the whole group in one pass already, so the band
@@ -12204,10 +12371,10 @@ index 000000000..a39181e2e
 +} // namespace fattn_own
 diff --git a/ggml/src/ggml-cuda/fattn-own.cmake b/ggml/src/ggml-cuda/fattn-own.cmake
 new file mode 100644
-index 000000000..4365aa372
+index 000000000..fc506e406
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/fattn-own.cmake
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,72 @@
 +# Code copied or modified from llama.cpp (https://github.com/ggml-org/llama.cpp, commit 0c93da0d7), MIT License,
 +# Copyright (c) 2023-2026 The ggml authors, and from rdna-boosts r453 (tag v18-8e821c729-r453,
 +# https://github.com/stew675/llama-cpp-rdna-boosts), MIT License, Copyright (c) 2026 stew675 and the rdna-boosts contributors.
@@ -12269,6 +12436,14 @@ index 000000000..4365aa372
 +    # every TU of the family includes fattn-own-rdna.cuh, which reads the definitions
 +    set_property(SOURCE "${DIR}/fattn-own.cu" "${DIR}/fattn-own-tile.cu" ${SRCS}
 +                 APPEND PROPERTY COMPILE_DEFINITIONS ${FA_OWN_DEFS})
++
++    # the instances that are faster without RDNA4's true 16-bit registers (MMA_NO_TRUE16 in generate_fattn_own.py).  clang's driver has no option for
++    # the device side alone here: the host compile gets the flag too, says "not a recognized feature for this target (ignoring feature)" and goes on.
++    if (CMAKE_HIP_COMPILER)
++        set(NO_TRUE16_SRCS ${SRCS})
++        list(FILTER NO_TRUE16_SRCS INCLUDE REGEX "-no_true16\\.cu$")
++        set_property(SOURCE ${NO_TRUE16_SRCS} APPEND_STRING PROPERTY COMPILE_FLAGS " -Xclang -target-feature -Xclang -real-true16")
++    endif()
 +
 +    set(${OUT_SRCS} ${SRCS} PARENT_SCOPE)
 +endfunction()
@@ -15622,6 +15797,550 @@ index e57a2c3ee..8f7cb1d74 100644
                  if (src0_type == GGML_TYPE_F32 && src1_type == GGML_TYPE_Q4_0) {
                      return true;
                  }
+diff --git a/ggml/src/ggml-cuda/kernel-asm.cmake b/ggml/src/ggml-cuda/kernel-asm.cmake
+new file mode 100644
+index 000000000..197ab1d09
+--- /dev/null
++++ b/ggml/src/ggml-cuda/kernel-asm.cmake
+@@ -0,0 +1,70 @@
++# Written by Claude (AI).
++#
++# The kernels of kernel-asm/ as assembly (kernel-asm.cuh): assembled here with the HIP compiler, embedded into TARGET as byte arrays.  Without them (the files
++# not there; another architecture; a source changed since generate.py wrote the file; an assembler error) the compiled kernels run.  FRANK_FA_TYPES: fattn-own.cmake.
++function(ggml_cuda_kernel_asm DIR TARGET)
++    if (NOT CMAKE_HIP_COMPILER OR NOT "gfx1201" IN_LIST CMAKE_HIP_ARCHITECTURES)
++        return()
++    endif()
++    set(ASM_DIR "${DIR}/kernel-asm")
++    set(ARRAYS "")
++    set(TABLE "")
++    set(N 0)
++    file(GLOB FILES RELATIVE "${ASM_DIR}" "${ASM_DIR}/*.s")
++    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ASM_DIR}/kernels.inc")
++    foreach (FILE IN LISTS FILES)
++        string(REGEX REPLACE "\\.s$" "" F "${FILE}")
++        if (F MATCHES "^fattn-([a-z0-9_]+)-" AND NOT CMAKE_MATCH_1 STREQUAL "f16" AND NOT CMAKE_MATCH_1 IN_LIST FRANK_FA_TYPES)
++            continue()
++        endif()
++        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ASM_DIR}/${FILE}")
++        file(STRINGS "${ASM_DIR}/${FILE}" SOURCES LIMIT_COUNT 1 REGEX "^; sources: ")
++        file(STRINGS "${ASM_DIR}/${FILE}" STAMP LIMIT_COUNT 1 REGEX "^; source-sha256: ")
++        string(REGEX REPLACE "^.*sources: " "" SOURCES "${SOURCES}")
++        string(REGEX REPLACE "^.*source-sha256: " "" STAMP "${STAMP}")
++        string(MAKE_C_IDENTIFIER "HASH_${SOURCES}" KEY)
++        if (NOT DEFINED ${KEY})
++            set(TEXT "")
++            string(REPLACE " " ";" LIST "${SOURCES}")
++            foreach (S IN LISTS LIST)
++                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${DIR}/${S}")
++                file(READ "${DIR}/${S}" ONE)
++                string(REPLACE "\r\n" "\n" ONE "${ONE}")
++                string(APPEND TEXT "${ONE}")
++            endforeach()
++            string(SHA256 ${KEY} "${TEXT}")
++        endif()
++        if (NOT STAMP STREQUAL ${KEY})
++            message(WARNING "kernel-asm/${FILE} was generated from other versions of ${SOURCES}: the compiled kernels run instead (kernel-asm/generate.py)")
++            continue()
++        endif()
++        set(OUT "${CMAKE_CURRENT_BINARY_DIR}/kernel-asm-${F}")
++        execute_process(COMMAND ${CMAKE_HIP_COMPILER} -x assembler -target amdgcn-amd-amdhsa -mcpu=gfx1201 -c -o ${OUT}.o ${ASM_DIR}/${FILE} RESULT_VARIABLE RC ERROR_VARIABLE ERR)
++        if (RC EQUAL 0)
++            execute_process(COMMAND ${CMAKE_HIP_COMPILER} -target amdgcn-amd-amdhsa -mcpu=gfx1201 -o ${OUT}.co ${OUT}.o RESULT_VARIABLE RC ERROR_VARIABLE ERR)
++        endif()
++        if (NOT RC EQUAL 0)
++            message(WARNING "kernel-asm/${FILE} did not assemble, the compiled kernels run instead: ${ERR}")
++            continue()
++        endif()
++        file(READ "${OUT}.co" HEX HEX)
++        string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," HEX "${HEX}")
++        string(MAKE_C_IDENTIFIER "co_${F}" ID)
++        string(APPEND ARRAYS "alignas(4096) static const unsigned char ${ID}[] = {${HEX}};\n")
++        string(APPEND TABLE "    { \"${F}\", ${ID} },\n")
++        math(EXPR N "${N} + 1")
++    endforeach()
++    if (N EQUAL 0)
++        message(STATUS "Kernels embedded as assembly: none (no .s file in kernel-asm/), the compiled ones run")
++        return()
++    endif()
++    set(EMBED "${CMAKE_CURRENT_BINARY_DIR}/kernel-asm-embed.cpp")
++    file(WRITE "${EMBED}.tmp" "// generated by kernel-asm.cmake from kernel-asm/*.s\n${ARRAYS}"
++                              "struct kernel_asm_file {\n    const char *          name;\n    const unsigned char * co;\n};\nextern const kernel_asm_file kernel_asm_files[];\n"
++                              "const kernel_asm_file kernel_asm_files[] = {\n${TABLE}    { nullptr, nullptr },\n};\n")
++    configure_file("${EMBED}.tmp" "${EMBED}" COPYONLY)
++    target_sources(${TARGET} PRIVATE "${EMBED}")
++    set_source_files_properties("${EMBED}" PROPERTIES LANGUAGE CXX)
++    set_property(SOURCE "${DIR}/kernel-asm.cu" APPEND PROPERTY COMPILE_DEFINITIONS KERNEL_ASM_EMBED)
++    message(STATUS "Kernels embedded as assembly: ${N} files of kernel-asm/")
++endfunction()
+diff --git a/ggml/src/ggml-cuda/kernel-asm.cu b/ggml/src/ggml-cuda/kernel-asm.cu
+new file mode 100644
+index 000000000..44e2bd6fb
+--- /dev/null
++++ b/ggml/src/ggml-cuda/kernel-asm.cu
+@@ -0,0 +1,122 @@
++// Loads the assembly kernels of kernel-asm/ (kernel-asm.cuh).
++//
++// FRANK_FA_ASM, FRANK_MMQ_ASM: unset = on (off with FRANK_ALL=0), 0 = off: the compiled kernels.
++
++#include "kernel-asm.cuh"
++
++#include "ggml-impl.h"
++
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#include <string>
++
++#if defined(GGML_USE_HIP) && defined(KERNEL_ASM_EMBED)
++
++// written by kernel-asm.cmake: every file of kernel-asm/ and its code object, a nullptr entry at the end
++struct kernel_asm_file {
++    const char *          name;
++    const unsigned char * co;
++};
++extern const kernel_asm_file kernel_asm_files[];
++
++namespace {
++
++enum asm_set { fattn, mmq, ASM_SETS };
++
++struct asm_kernel {
++    asm_set      set;
++    const char * name;
++    const char * file;
++};
++
++constexpr asm_kernel KERNELS[] = {
++#define KERNEL_ASM(SET, NAME, FILE) { SET, NAME, FILE },
++#include "kernel-asm/kernels.inc"
++#undef KERNEL_ASM
++};
++constexpr int N_KERNELS = sizeof(KERNELS)/sizeof(KERNELS[0]);
++
++// one device's kernels, each file loaded when its first kernel is asked for
++struct asm_dev {
++    int           arch = -1;   // 1: gfx1201
++    bool          tried[N_KERNELS] = {};
++    hipFunction_t fn[N_KERNELS] = {};
++};
++
++bool asm_on(const asm_set set) {
++    static const bool * on = [] {
++        static bool v[ASM_SETS];
++        const char * all = getenv("FRANK_ALL");
++        const char * env[ASM_SETS] = { getenv("FRANK_FA_ASM"), getenv("FRANK_MMQ_ASM") };
++        for (int s = 0; s < ASM_SETS; ++s) {
++            v[s] = env[s] != nullptr ? atoi(env[s]) != 0 : all == nullptr || strcmp(all, "0") != 0;
++        }
++        return v;
++    }();
++    return on[set];
++}
++
++bool asm_arch(const int device) {
++    hipDeviceProp_t prop;
++    if (hipGetDeviceProperties(&prop, device) != hipSuccess) {
++        return false;
++    }
++    const std::string arch = prop.gcnArchName;
++    return arch.substr(0, arch.find(':')) == "gfx1201";
++}
++
++// every kernel of the file that kernel `index` is in; one that cannot be loaded stays nullptr
++void asm_load(asm_dev & d, const int device, const int index) {
++    const char * file = KERNELS[index].file;
++    const unsigned char * co = nullptr;
++    for (const kernel_asm_file * f = kernel_asm_files; f->name != nullptr; ++f) {
++        if (strcmp(f->name, file) == 0) {
++            co = f->co;
++        }
++    }
++    hipModule_t mod = nullptr;
++    const bool ok = co != nullptr && hipModuleLoadData(&mod, co) == hipSuccess;
++    for (int i = 0; i < N_KERNELS; ++i) {
++        if (strcmp(KERNELS[i].file, file) != 0) {
++            continue;
++        }
++        d.tried[i] = true;
++        if (!ok || hipModuleGetFunction(&d.fn[i], mod, KERNELS[i].name) != hipSuccess) {
++            d.fn[i] = nullptr;
++            (void) hipGetLastError();
++        }
++    }
++    if (d.fn[index] != nullptr) {
++        GGML_LOG_INFO("%s: the assembly kernels of %s run (device %d)\n", KERNELS[index].set == fattn ? "FRANK_FA_ASM" : "FRANK_MMQ_ASM", file, device);
++    }
++}
++
++} // namespace
++
++void * ggml_cuda_kernel_asm(const int device, const int index) {
++    if (!asm_on(KERNELS[index].set)) {
++        return nullptr;
++    }
++    static std::mutex mtx;
++    static asm_dev    devs[GGML_CUDA_MAX_DEVICES];
++    std::lock_guard<std::mutex> lock(mtx);
++    asm_dev & d = devs[device];
++    if (d.arch < 0) {
++        d.arch = asm_arch(device) ? 1 : 0;
++    }
++    if (d.arch == 1 && !d.tried[index]) {
++        asm_load(d, device, index);
++    }
++    return (void *) d.fn[index];
++}
++
++#else
++
++void * ggml_cuda_kernel_asm(const int device, const int index) {
++    GGML_UNUSED(device);
++    GGML_UNUSED(index);
++    return nullptr;
++}
++
++#endif // defined(GGML_USE_HIP) && defined(KERNEL_ASM_EMBED)
+diff --git a/ggml/src/ggml-cuda/kernel-asm.cuh b/ggml/src/ggml-cuda/kernel-asm.cuh
+new file mode 100644
+index 000000000..6da15a09e
+--- /dev/null
++++ b/ggml/src/ggml-cuda/kernel-asm.cuh
+@@ -0,0 +1,70 @@
++#pragma once
++
++// Kernels as assembly (kernel-asm/*.s, assembled when ggml-hip is configured and embedded): ROCm 10.0.0's machine code of kernels that the compiler of
++// ROCm 10.1 and 10.2 makes slower on gfx1201 (ROCm/TheRock#9990), up to 1.3 times.  The compiled kernels stay: they run on another architecture, without the
++// assembly embedded, and with FRANK_FA_ASM=0 (attention) and FRANK_MMQ_ASM=0 (matrix products), to compare with a newer compiler.
++//
++// The .s files, one a kernel, are data apart from the code: a tree without them builds and runs the compiled kernels.  kernel-asm/generate.py holds the list and
++// writes them.  What they were made from is checked twice: the arguments at compile time (args.inc), and
++// the text of the sources in kernel-asm.cmake, which leaves a file out when they have changed.
++
++#include "common.cuh"
++#include "common-launch.cuh"
++
++#include <cstddef>
++#include <tuple>
++#include <type_traits>
++#include <utility>
++
++#include "kernel-asm/args.inc"
++
++template <size_t N, typename... P>
++constexpr bool ggml_cuda_kernel_asm_args_match(const size_t (& want)[N], void (*)(P...)) {
++#if defined(KERNEL_ASM_GENERATE)
++    return true;   // generate.py is reading them
++#endif // defined(KERNEL_ASM_GENERATE)
++    constexpr size_t have[] = { sizeof(P)... };
++    if (sizeof...(P) != N) {
++        return false;
++    }
++    for (size_t i = 0; i < N && i < sizeof...(P); ++i) {
++        if (have[i] != want[i]) {
++            return false;
++        }
++    }
++    return true;
++}
++
++// the index of flash_attn_ext_f16's assembly kernel for a shape (same-type K and V, no sparse rows, no logit softcap), -1: there is none
++constexpr int ggml_cuda_fattn_own_asm_index(const ggml_type type, const int DKQ, const int DV, const int ncols1, const int ncols2) {
++#define FATTN_OWN_ASM(TYPE, HEAD, NCOLS1, NCOLS2, INDEX)                                                           \
++    if (type == TYPE && DKQ == HEAD && DV == HEAD && ncols1 == NCOLS1 && ncols2 == NCOLS2) {                       \
++        return INDEX;                                                                                              \
++    }
++#include "kernel-asm/fattn.inc"
++#undef FATTN_OWN_ASM
++    return -1;
++}
++
++// the assembly kernel of an index on a device (a hipFunction_t), or nullptr: run the compiled one
++void * ggml_cuda_kernel_asm(int device, int index);
++
++// Launches kernel, or asm_kernel in its place when there is one: the same arguments, converted to the kernel's parameter types as the compiled launch
++// converts them.
++template <typename... P, typename... A>
++static void ggml_cuda_kernel_asm_launch(void (*kernel)(P...), void * asm_kernel, const ggml_cuda_kernel_launch_params & lp, A &&... args) {
++#if defined(GGML_USE_HIP)
++    if (asm_kernel != nullptr) {
++        std::tuple<std::remove_const_t<P>...> v(static_cast<P>(std::forward<A>(args))...);
++        std::apply([&](auto &... a) {
++            void * ptrs[] = { (void *) &a... };
++            CUDA_CHECK(hipModuleLaunchKernel((hipFunction_t) asm_kernel, lp.block_nums.x, lp.block_nums.y, lp.block_nums.z,
++                                             lp.block_dims.x, lp.block_dims.y, lp.block_dims.z, lp.shmem, lp.stream, ptrs, nullptr));
++        }, v);
++        return;
++    }
++#else
++    GGML_UNUSED(asm_kernel);
++#endif // defined(GGML_USE_HIP)
++    ggml_cuda_kernel_launch(kernel, lp, std::forward<A>(args)...);
++}
+diff --git a/ggml/src/ggml-cuda/kernel-asm/args.inc b/ggml/src/ggml-cuda/kernel-asm/args.inc
+new file mode 100644
+index 000000000..ad81f9f2d
+--- /dev/null
++++ b/ggml/src/ggml-cuda/kernel-asm/args.inc
+@@ -0,0 +1,2 @@
++// Generated by generate.py: the kernels' argument sizes, as the assembly reads them (kernel-asm.cuh compares them with the C++ kernels')
++static constexpr size_t kernel_asm_args_fattn[] = { 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 4, 4, 4, 4, 4, 4, 4, 12, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 8, 4, 4, 8, 4, 4, 4, 4, 8, 8, 8, 8, 8, 4, 4, 24, 40 };
+diff --git a/ggml/src/ggml-cuda/kernel-asm/fattn.inc b/ggml/src/ggml-cuda/kernel-asm/fattn.inc
+new file mode 100644
+index 000000000..131c1cf7d
+--- /dev/null
++++ b/ggml/src/ggml-cuda/kernel-asm/fattn.inc
+@@ -0,0 +1,39 @@
++// Generated by generate.py: the fattn kernels of kernels.inc by what they compute, with their index
++FATTN_OWN_ASM(GGML_TYPE_F16, 64, 32, 2, 0)
++FATTN_OWN_ASM(GGML_TYPE_F16, 80, 32, 2, 1)
++FATTN_OWN_ASM(GGML_TYPE_F16, 96, 32, 2, 2)
++FATTN_OWN_ASM(GGML_TYPE_F16, 112, 32, 2, 3)
++FATTN_OWN_ASM(GGML_TYPE_F16, 128, 32, 2, 4)
++FATTN_OWN_ASM(GGML_TYPE_F16, 256, 32, 2, 5)
++FATTN_OWN_ASM(GGML_TYPE_F16, 64, 16, 4, 6)
++FATTN_OWN_ASM(GGML_TYPE_F16, 80, 16, 4, 7)
++FATTN_OWN_ASM(GGML_TYPE_F16, 128, 16, 4, 8)
++FATTN_OWN_ASM(GGML_TYPE_F16, 256, 16, 4, 9)
++FATTN_OWN_ASM(GGML_TYPE_F16, 64, 8, 8, 10)
++FATTN_OWN_ASM(GGML_TYPE_F16, 80, 8, 8, 11)
++FATTN_OWN_ASM(GGML_TYPE_F16, 112, 8, 8, 12)
++FATTN_OWN_ASM(GGML_TYPE_F16, 128, 8, 8, 13)
++FATTN_OWN_ASM(GGML_TYPE_F16, 256, 8, 8, 14)
++FATTN_OWN_ASM(GGML_TYPE_F16, 64, 16, 2, 15)
++FATTN_OWN_ASM(GGML_TYPE_F16, 128, 16, 2, 16)
++FATTN_OWN_ASM(GGML_TYPE_F16, 256, 16, 2, 17)
++FATTN_OWN_ASM(GGML_TYPE_BF16, 96, 32, 2, 18)
++FATTN_OWN_ASM(GGML_TYPE_BF16, 112, 32, 2, 19)
++FATTN_OWN_ASM(GGML_TYPE_BF16, 128, 32, 2, 20)
++FATTN_OWN_ASM(GGML_TYPE_BF16, 256, 32, 2, 21)
++FATTN_OWN_ASM(GGML_TYPE_BF16, 112, 16, 4, 22)
++FATTN_OWN_ASM(GGML_TYPE_BF16, 128, 16, 4, 23)
++FATTN_OWN_ASM(GGML_TYPE_BF16, 256, 16, 4, 24)
++FATTN_OWN_ASM(GGML_TYPE_BF16, 80, 8, 8, 25)
++FATTN_OWN_ASM(GGML_TYPE_BF16, 128, 8, 8, 26)
++FATTN_OWN_ASM(GGML_TYPE_BF16, 256, 8, 8, 27)
++FATTN_OWN_ASM(GGML_TYPE_BF16, 512, 4, 8, 28)
++FATTN_OWN_ASM(GGML_TYPE_BF16, 64, 16, 2, 29)
++FATTN_OWN_ASM(GGML_TYPE_BF16, 96, 16, 2, 30)
++FATTN_OWN_ASM(GGML_TYPE_BF16, 112, 16, 2, 31)
++FATTN_OWN_ASM(GGML_TYPE_BF16, 128, 16, 2, 32)
++FATTN_OWN_ASM(GGML_TYPE_BF16, 512, 16, 2, 33)
++FATTN_OWN_ASM(GGML_TYPE_Q4_0, 256, 32, 2, 34)
++FATTN_OWN_ASM(GGML_TYPE_Q4_0, 256, 16, 4, 35)
++FATTN_OWN_ASM(GGML_TYPE_Q8_0, 96, 32, 2, 36)
++FATTN_OWN_ASM(GGML_TYPE_Q8_0, 96, 16, 2, 37)
+diff --git a/ggml/src/ggml-cuda/kernel-asm/generate.py b/ggml/src/ggml-cuda/kernel-asm/generate.py
+new file mode 100644
+index 000000000..e0728ba08
+--- /dev/null
++++ b/ggml/src/ggml-cuda/kernel-asm/generate.py
+@@ -0,0 +1,160 @@
++#!/usr/bin/env python3
++# Written by Claude (AI).
++#
++# Writes the assembly kernels of this directory, one file each: what ROCm 10.0.0's clang makes of the kernels listed here, where the clang of ROCm 10.1 and
++# 10.2 makes slower code of the same source (ROCm/TheRock#9990).  An assembler only translates, so these run at the same speed whatever ROCm builds them.
++# The C++ stays the source and stays compiled: FRANK_FA_ASM=0 and FRANK_MMQ_ASM=0 run it, to compare with a newer compiler.
++#
++#   generate.py BUILD            BUILD: a ggml-hip build directory configured with ROCm 10.0.0 for gfx1201 (its compile_commands.json is read)
++#   generate.py BUILD --check    compare instead of writing; when the kernels are unchanged, only the source hash is brought up to date
++#
++# The .s files are not needed to build: without them the compiled kernels run.  Run this after a change of a file in SOURCES: kernel-asm.cmake compares the
++# hash written into each .s with those sources and leaves the file out (the compiled kernel runs) when it does not match.
++import concurrent.futures, hashlib, json, os, re, shlex, subprocess, sys, tempfile
++
++HERE = os.path.dirname(os.path.realpath(__file__))
++SRC = os.path.dirname(HERE)
++TYPES = {"f16": 1, "q4_0": 2, "q5_1": 7, "q8_0": 8, "iq4_nl": 20, "iq3_s": 21, "bf16": 30}   # enum ggml_type
++SOURCES = {
++    "fattn": ("fattn-own-mma.cuh", "fattn-own-common.cuh"),
++}
++
++# flash_attn_ext_f16 (fattn-own-mma.cuh): (K/V type, ncols1, ncols2, the instance file's suffix) -> head sizes.  The kernels whose assembly takes at least 2.5 %
++# less time than what ROCm 10.2.0's clang compiles, over the shapes that run on them (gfx1201, a cache of 8,192 cells, 12 to 2,048 rows).  To be measured again when the pinned ROCm version changes.
++FATTN = {
++    ("f16", 32, 2, ""):           (64, 80, 96, 112, 128),
++    ("f16", 32, 2, "-no_true16"): (256,),
++    ("f16", 16, 4, ""):           (64, 80, 128, 256),
++    ("f16", 8, 8, ""):            (64, 80, 112, 128, 256),
++    ("f16", 16, 2, ""):           (64, 128, 256),
++    ("bf16", 32, 2, ""):          (96, 112, 128, 256),
++    ("bf16", 16, 4, ""):          (112, 128, 256),
++    ("bf16", 8, 8, ""):           (80, 128, 256),
++    ("bf16", 4, 8, ""):           (512,),
++    ("bf16", 16, 2, ""):          (64, 96, 112, 128, 512),
++    ("q4_0", 32, 2, ""):          (256,),
++    ("q4_0", 16, 4, ""):          (256,),
++    ("q8_0", 32, 2, ""):          (96,),
++    ("q8_0", 16, 2, ""):          (96,),
++}
++
++# every kernel, one file each: file name, set, instance, a pattern of the kernel's mangled name, its name here, its line in <set>.inc
++FILES = [(f"fattn-{t}-{h}-{c1}x{c2}", "fattn", f"fattn-own-mma-{t}-ncols1_{c1}-ncols2_{c2}{x}.cu",
++          rf"flash_attn_ext_f16ILi{h}ELi{h}ELi{c1}ELi{c2}ELb0ELb0ELb0ELb0ELb0EL9ggml_type{TYPES[t]}ELS\d_{TYPES[t]}E", f"fattn_own_mma_{t}_{h}_{c1}x{c2}",
++          f"FATTN_OWN_ASM(GGML_TYPE_{t.upper()}, {h}, {c1}, {c2}, %d)") for (t, c1, c2, x), heads in FATTN.items() for h in heads]
++
++
++def source_hash(names):
++    h = hashlib.sha256()
++    for f in names:
++        h.update(open(os.path.join(SRC, f), "rb").read().replace(b"\r\n", b"\n"))
++    return h.hexdigest()
++
++
++def compile_to_asm(entry, tmp):
++    cmd = [c for c in shlex.split(entry["command"]) if os.path.basename(c) != "ccache"]
++    i = cmd.index("-o")
++    del cmd[i:i + 2]
++    cmd.remove("-c")
++    out = os.path.join(tmp, os.path.basename(entry["file"]) + ".s")
++    r = subprocess.run(cmd + ["-DKERNEL_ASM_GENERATE", "--offload-device-only", "--no-gpu-bundle-output", "-fuse-cuid=none", "-S", "-o", out], cwd=entry["directory"], capture_output=True, text=True)
++    if r.returncode:
++        sys.exit(f"generate.py: {entry['file']} did not compile:\n{r.stderr[-3000:]}")
++    return open(out).read()
++
++
++def cut(text, wanted):
++    """The wanted kernels, every function and table they reach, and their metadata; no comments, no unwind information."""
++    parts = re.split(r"(?m)^(?=\t\.section\t\.(?:text|rodata|bss|data|AMDGPU)|\t\.(?:text|data|bss)$)", text.split("\t.amdgpu_metadata")[0])
++    where = {}
++    for i, p in enumerate(parts):
++        for m in re.finditer(r"(?m)^([A-Za-z_][\w$.]*):|^\t\.(?:set|amdgpu_[a-z]+) ([\w$.]+),", p):
++            where.setdefault(m[1] or m[2], i)
++    kernels = re.findall(r"\.amdhsa_kernel (\S+)", text)
++    rename = {k: n for p, n in wanted.items() for k in kernels if re.search(p, k)}
++    assert len(rename) == len(wanted), (rename, wanted)
++    keep, todo = set(), [i for i, p in enumerate(parts) if any(f"\n{k}:" in p or f".amdhsa_kernel {k}\n" in p for k in rename)]
++    while todo:
++        i = todo.pop()
++        if i in keep:
++            continue
++        keep.add(i)
++        for w in set(re.findall(r"[A-Za-z_][\w$.]*", parts[i])):
++            if w in where and where[w] not in keep and w not in kernels:
++                todo.append(where[w])
++    body = parts[0] + "".join(parts[i] for i in sorted(keep) if i)
++    lines = (re.sub(r"\s*;.*$", "", l).rstrip() for l in body.split("\n"))
++    body = "\n".join(l for l in lines if l.strip() and not l.strip().startswith(".cfi"))
++    meta = text[text.index("\t.amdgpu_metadata"):text.index(".end_amdgpu_metadata") + len(".end_amdgpu_metadata")]
++    a, b = meta.index("amdhsa.kernels:\n") + len("amdhsa.kernels:\n"), meta.index("amdhsa.target")
++    entries = [e for e in re.split(r"(?m)^(?=  - )", meta[a:b]) if any(re.search(r"\.name:\s+" + re.escape(k) + r"\s", e) for k in rename)]
++    assert len(entries) == len(rename)
++    args = {tuple(int(x) for x in re.findall(r"\.size:\s+(\d+)\s+\.value_kind:\s+(?:global_buffer|by_value)", e)) for e in entries}
++    assert len(args) == 1
++    out = body + "\n" + meta[:a] + "".join(entries) + meta[b:] + "\n"
++    for k, n in rename.items():
++        out = out.replace(k, n)
++    return out, args.pop()
++
++
++def head(name, instance, sources, version):
++    return (f"; {name}: generated by generate.py from {instance}, do not edit.\n"
++            f"; Compiler: {version}\n"
++            "; The kernels' source: Code copied or modified from llama.cpp (https://github.com/ggml-org/llama.cpp), MIT License, Copyright (c) 2023-2026 The ggml\n"
++            "; authors, and from rdna-boosts r453 (https://github.com/stew675/llama-cpp-rdna-boosts), MIT License, Copyright (c) 2026 stew675 and the rdna-boosts\n"
++            "; contributors.\n"
++            f"; sources: {' '.join(sources)}\n"
++            f"; source-sha256: {source_hash(sources)}\n")
++
++
++def main():
++    build, check = sys.argv[1], "--check" in sys.argv[2:]
++    entries = {os.path.basename(e["file"]): e for e in json.load(open(os.path.join(build, "compile_commands.json")))}
++    clang = next(c for c in shlex.split(entries[FILES[0][2]]["command"]) if os.path.basename(c).startswith("clang"))
++    version = subprocess.run([clang, "--version"], capture_output=True, text=True).stdout.split("\n")[0]
++    if "8f497e09" not in version:
++        sys.exit(f"generate.py: {build} is not configured with ROCm 10.0.0's clang: {version}")
++    changed, args = [], {}
++
++    def put(name, text):
++        path = os.path.join(HERE, name)
++        if (open(path).read() if os.path.exists(path) else None) != text:
++            changed.append(name)
++            if not check:
++                open(path, "w", newline="\n").write(text)
++
++    # the lists first: the kernels' sources include them
++    lines, per_set = [], {s: [] for s in SOURCES}
++    for n, (name, kind, _, _, symbol, row) in enumerate(FILES):
++        lines.append(f'KERNEL_ASM({kind}, "{symbol}", "{name}")')
++        per_set[kind].append(row % n)
++    put("kernels.inc", "// Generated by generate.py: KERNEL_ASM(set, kernel, file), in the order of the indices below\n" + "".join(l + "\n" for l in lines))
++    for kind, rows in per_set.items():
++        put(f"{kind}.inc", f"// Generated by generate.py: the {kind} kernels of kernels.inc by what they compute, with their index\n" + "".join(r + "\n" for r in rows))
++
++    with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(12) as ex:
++        instances = sorted({f[2] for f in FILES})
++        texts = dict(zip(instances, ex.map(lambda i: compile_to_asm(entries[i], tmp), instances)))
++    for name, kind, instance, pattern, symbol, _ in FILES:
++        out, sizes = cut(texts[instance], {pattern: symbol})
++        assert args.setdefault(kind, sizes) == sizes
++        path = os.path.join(HERE, name + ".s")
++        old = re.sub(r"\A(?:;[^\n]*\n)+", "", open(path).read()) if os.path.exists(path) else None
++        if old != out:
++            changed.append(name + ".s")
++            if check:
++                continue
++        with open(path, "w", newline="\n") as f:
++            f.write(head(name + ".s", instance, SOURCES[kind], version) + out)
++    put("args.inc", "// Generated by generate.py: the kernels' argument sizes, as the assembly reads them (kernel-asm.cuh compares them with the C++ kernels')\n" +
++                    "".join(f"static constexpr size_t kernel_asm_args_{k}[] = {{ {', '.join(map(str, v))} }};\n" for k, v in args.items()))
++    for old in sorted(set(f for f in os.listdir(HERE) if f.endswith(".s")) - set(f[0] + ".s" for f in FILES)):
++        changed.append(old + " (removed)")
++        if not check:
++            os.remove(os.path.join(HERE, old))
++    print(("differs: " if check else "written: ") + ", ".join(changed) if changed else "the kernels are unchanged")
++    sys.exit(1 if check and changed else 0)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/ggml/src/ggml-cuda/kernel-asm/kernels.inc b/ggml/src/ggml-cuda/kernel-asm/kernels.inc
+new file mode 100644
+index 000000000..ada31550d
+--- /dev/null
++++ b/ggml/src/ggml-cuda/kernel-asm/kernels.inc
+@@ -0,0 +1,39 @@
++// Generated by generate.py: KERNEL_ASM(set, kernel, file), in the order of the indices below
++KERNEL_ASM(fattn, "fattn_own_mma_f16_64_32x2", "fattn-f16-64-32x2")
++KERNEL_ASM(fattn, "fattn_own_mma_f16_80_32x2", "fattn-f16-80-32x2")
++KERNEL_ASM(fattn, "fattn_own_mma_f16_96_32x2", "fattn-f16-96-32x2")
++KERNEL_ASM(fattn, "fattn_own_mma_f16_112_32x2", "fattn-f16-112-32x2")
++KERNEL_ASM(fattn, "fattn_own_mma_f16_128_32x2", "fattn-f16-128-32x2")
++KERNEL_ASM(fattn, "fattn_own_mma_f16_256_32x2", "fattn-f16-256-32x2")
++KERNEL_ASM(fattn, "fattn_own_mma_f16_64_16x4", "fattn-f16-64-16x4")
++KERNEL_ASM(fattn, "fattn_own_mma_f16_80_16x4", "fattn-f16-80-16x4")
++KERNEL_ASM(fattn, "fattn_own_mma_f16_128_16x4", "fattn-f16-128-16x4")
++KERNEL_ASM(fattn, "fattn_own_mma_f16_256_16x4", "fattn-f16-256-16x4")
++KERNEL_ASM(fattn, "fattn_own_mma_f16_64_8x8", "fattn-f16-64-8x8")
++KERNEL_ASM(fattn, "fattn_own_mma_f16_80_8x8", "fattn-f16-80-8x8")
++KERNEL_ASM(fattn, "fattn_own_mma_f16_112_8x8", "fattn-f16-112-8x8")
++KERNEL_ASM(fattn, "fattn_own_mma_f16_128_8x8", "fattn-f16-128-8x8")
++KERNEL_ASM(fattn, "fattn_own_mma_f16_256_8x8", "fattn-f16-256-8x8")
++KERNEL_ASM(fattn, "fattn_own_mma_f16_64_16x2", "fattn-f16-64-16x2")
++KERNEL_ASM(fattn, "fattn_own_mma_f16_128_16x2", "fattn-f16-128-16x2")
++KERNEL_ASM(fattn, "fattn_own_mma_f16_256_16x2", "fattn-f16-256-16x2")
++KERNEL_ASM(fattn, "fattn_own_mma_bf16_96_32x2", "fattn-bf16-96-32x2")
++KERNEL_ASM(fattn, "fattn_own_mma_bf16_112_32x2", "fattn-bf16-112-32x2")
++KERNEL_ASM(fattn, "fattn_own_mma_bf16_128_32x2", "fattn-bf16-128-32x2")
++KERNEL_ASM(fattn, "fattn_own_mma_bf16_256_32x2", "fattn-bf16-256-32x2")
++KERNEL_ASM(fattn, "fattn_own_mma_bf16_112_16x4", "fattn-bf16-112-16x4")
++KERNEL_ASM(fattn, "fattn_own_mma_bf16_128_16x4", "fattn-bf16-128-16x4")
++KERNEL_ASM(fattn, "fattn_own_mma_bf16_256_16x4", "fattn-bf16-256-16x4")
++KERNEL_ASM(fattn, "fattn_own_mma_bf16_80_8x8", "fattn-bf16-80-8x8")
++KERNEL_ASM(fattn, "fattn_own_mma_bf16_128_8x8", "fattn-bf16-128-8x8")
++KERNEL_ASM(fattn, "fattn_own_mma_bf16_256_8x8", "fattn-bf16-256-8x8")
++KERNEL_ASM(fattn, "fattn_own_mma_bf16_512_4x8", "fattn-bf16-512-4x8")
++KERNEL_ASM(fattn, "fattn_own_mma_bf16_64_16x2", "fattn-bf16-64-16x2")
++KERNEL_ASM(fattn, "fattn_own_mma_bf16_96_16x2", "fattn-bf16-96-16x2")
++KERNEL_ASM(fattn, "fattn_own_mma_bf16_112_16x2", "fattn-bf16-112-16x2")
++KERNEL_ASM(fattn, "fattn_own_mma_bf16_128_16x2", "fattn-bf16-128-16x2")
++KERNEL_ASM(fattn, "fattn_own_mma_bf16_512_16x2", "fattn-bf16-512-16x2")
++KERNEL_ASM(fattn, "fattn_own_mma_q4_0_256_32x2", "fattn-q4_0-256-32x2")
++KERNEL_ASM(fattn, "fattn_own_mma_q4_0_256_16x4", "fattn-q4_0-256-16x4")
++KERNEL_ASM(fattn, "fattn_own_mma_q8_0_96_32x2", "fattn-q8_0-96-32x2")
++KERNEL_ASM(fattn, "fattn_own_mma_q8_0_96_16x2", "fattn-q8_0-96-16x2")
 diff --git a/ggml/src/ggml-cuda/kvw-fused.cuh b/ggml/src/ggml-cuda/kvw-fused.cuh
 new file mode 100644
 index 000000000..846d4b77d
@@ -18212,7 +18931,7 @@ index b46da3474..59d458fd8 100644
 +
  void ggml_cuda_op_set_rows(ggml_backend_cuda_context & ctx, ggml_tensor * dst);
 diff --git a/ggml/src/ggml-hip/CMakeLists.txt b/ggml/src/ggml-hip/CMakeLists.txt
-index 18bba4ce6..725d709b9 100644
+index 18bba4ce6..81294e5c9 100644
 --- a/ggml/src/ggml-hip/CMakeLists.txt
 +++ b/ggml/src/ggml-hip/CMakeLists.txt
 @@ -1,3 +1,5 @@
@@ -18221,7 +18940,7 @@ index 18bba4ce6..725d709b9 100644
  if (NOT EXISTS $ENV{ROCM_PATH})
      if (NOT EXISTS /opt/rocm)
          set(ROCM_PATH /usr)
-@@ -69,6 +71,48 @@ list(APPEND GGML_SOURCES_ROCM ${SRCS})
+@@ -69,10 +71,54 @@ list(APPEND GGML_SOURCES_ROCM ${SRCS})
  ggml_cuda_fattn_instances(${CMAKE_CURRENT_SOURCE_DIR}/../ggml-cuda SRCS)
  list(APPEND GGML_SOURCES_ROCM ${SRCS})
  
@@ -18270,7 +18989,13 @@ index 18bba4ce6..725d709b9 100644
  ggml_add_backend_library(ggml-hip
                           ${GGML_HEADERS_ROCM}
                           ${GGML_SOURCES_ROCM}
-@@ -115,6 +159,17 @@ if (GGML_HIP_EXPORT_METRICS)
+                         )
++include(${CMAKE_CURRENT_SOURCE_DIR}/../ggml-cuda/kernel-asm.cmake)
++ggml_cuda_kernel_asm(${CMAKE_CURRENT_SOURCE_DIR}/../ggml-cuda ggml-hip)
+ 
+ target_compile_options(ggml-hip PRIVATE "-include" "${CMAKE_CURRENT_SOURCE_DIR}/../ggml-cuda/device-pass.h")
+ 
+@@ -115,6 +161,17 @@ if (GGML_HIP_EXPORT_METRICS)
      set(CMAKE_HIP_FLAGS "${CMAKE_HIP_FLAGS} -Rpass-analysis=kernel-resource-usage --save-temps")
  endif()
  

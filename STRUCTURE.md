@@ -7,16 +7,16 @@ Written with Claude (AI).
 
 The patches apply to official llama.cpp `6a72ead81`, in this order ([BUILD.md](BUILD.md)):
 
-- The seven J groups, in the order of inference, one patch each (`J<n>-6a7-<part>-v<version>.patch`): J1 attention v15,
-  J2 prefill v24, J3 decode v19, J4 sampling v4, J5 speculative v8, J6 step v21, J7 state v8.
-- FW1 (`FW1-6a7-wmma-v8.1.patch`): K1's and M4's GEMMs on kernels from
+- The seven J groups, in the order of inference, one patch each (`J<n>-6a7-<part>-v<version>.patch`): J1 attention v22,
+  J2 prefill v24, J3 decode v24, J4 sampling v4, J5 speculative v8, J6 step v21, J7 state v8.
+- FW1 (`FW1-6a7-wmma-v9.patch`): K1's and M4's GEMMs on kernels from
   [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma).
 - C0001, C0002, C0004, C0006, C0007, C0008 (`C000<n>-6a7-<part>-v1.patch`): defaults and three checks.
-- G1-G6 (`G<n>-6a7-<part>-v<version>.patch`): parts outside the inference steps: G1 model-scan v1, G2 tool-text v1, G3
+- G1-G6 (`G<n>-6a7-<part>-v<version>.patch`): parts outside the inference steps: G1 model-scan v2, G2 tool-text v1, G3
   windows-wddm v2, G4 multi-gpu v1, G5 server-scheduling v1, G6 kv-window v2.
+- [`kernel-asm/`](kernel-asm/README.md), not a patch and optional: 40 of J1's and J3's kernels as assembly, copied into the tree after the patches.
 - RB, the rdna-boosts code the groups build on, is no longer a patch of its own: each part is in the group it belongs to
   ([below](#rb-the-rdna-boosts-code)).
-
 
 A group alone is not guaranteed to build; every part has a switch.  A version with a decimal (`v4.1`) is a group adapted to
 a new base or a small follow-up to the version before; its next change drops the decimal.  The groups' switches that kept
@@ -196,6 +196,11 @@ The KV cache of the full-attention layers and every kernel that reads it, for pr
 | own KV store | the K / V cache rows written in the kernel that applies the norm and RoPE (and the Hadamard rotation), for decode / verify blocks and prefill waves; Q / K pairs in one launch; the `q8_0` / `q8_0r` row writes; their graph matching.  Our own code in place of RB's kernels (the same bits as theirs); off, official llama.cpp's paths run | `FRANK_OWN_KVW` (on) | speed |
 | masked KV groups skipped | the decode / verify band skips the KV groups every row masks (the other slots' cells of a unified cache) | `FRANK_FA_BAND_SKIP` (on) | speed |
 | head 128 in the band | 128-dim heads (5-7 query heads per KV head folded to 8) run in the decode / verify band once the KV cells times the passes it saves reach a threshold | `FRANK_FA_BAND_WMMA_H128` (auto), `FRANK_FA_BAND_H128_MIN_WORK` (20000) | speed/diff |
+| an f16 cache's prefill kernel without true 16-bit registers (v22) | the prefill flash attention kernel of 256-dim heads with 2 or 5-7 query heads per KV head and an f16 cache (Qwen3.8-27B run without `-ctk` / `-ctv`) sits in a source file of its own, compiled with RDNA4's true 16-bit registers (LLVM's `real-true16`) off: ROCm 10.0.0's clang then makes code that takes 24-27 % less time.  Bit-identical; the other head sizes do not gain and are compiled as before | none (at build time; `MMA_NO_TRUE16` in `generate_fattn_own.py`) | speed |
+| kernels a newer compiler makes slower, as assembly (v22) | the clang of ROCm 10.1 and 10.2 makes slower gfx1201 code of many flash attention kernels than ROCm 10.0.0's ([ROCm/TheRock#9990](https://github.com/ROCm/TheRock/issues/9990)).  Where the source could not be changed so that both make fast code, the kernel also exists as assembly, ROCm 10.0.0's machine code, which an assembler only translates: one file a kernel in this repository's [`kernel-asm/`](kernel-asm/README.md), copied into the tree after the patches (optional).  38 attention kernels: `f16` caches (llama.cpp's default) with 64 to 256-dim heads, `bf16` with 64 to 512, `q4_0` with 256, `q8_0` with 96; of each head size those that prompts run on and whose assembly takes at least 2.5 % less time than ROCm 10.2.0's code.  CMake assembles the files it finds with the HIP compiler and embeds them; they run on gfx1201, everything else and the fallback is the compiled kernel, which is always built.  `generate.py` in `ggml/src/ggml-cuda/kernel-asm/` writes the files; CMake compares a hash of the sources each was made from and leaves a file out, with a warning, when it does not match | `FRANK_FA_ASM` (on) | speed |
+| quantized caches read in words (v22) | the prefill, decode and verify kernels fetched the 4 and 5-bit values of a `q4_0`, `q5_1` or `iq4_nl` cache byte by byte, and looked up each `iq4_nl` value in a table in memory.  They now fetch two 32-bit words for 8 values and unpack them in registers, the `iq4_nl` table by byte permutes of constants; a `q8_0` cache with 512-dim heads stays packed until the conversion.  The values are the same.  In a few shapes (64-dim heads with 8 query heads per KV head, 96-dim with 1) the kernel is split or adds in another order and the last bits differ, no further from double precision than before | — | speed |
+| the KV cache split over blocks by our own rule (v22) | the attention kernels planned how many blocks (workgroups) share the KV cache with the runtime's occupancy answer.  ROCm 10.0 counts half of a WGP's 128 KiB of LDS there and 10.2 all of it, so the split, the speed and the last bits of the output depended on the ROCm version.  Now: batches of up to 8 rows keep ROCm 10.0's answer (64 KiB over the LDS of a block), the same bits on every version; larger batches take 4 blocks per WGP with 128-dim heads, 2 with 256, 3 with 512, whole tiles when they fill the waves, and a number of blocks that divides evenly over the output tiles, which the cheap combining kernel needs.  Attention alone, batches of 9 to 256 rows: 6-13 % less time at 128 dims, 16-18 % at 256, 41-47 % at 512.  F8 and the `q8_0r` decode kernel have splits of their own and do not ask the runtime | `FRANK_FA_SPLIT` (on) | speed/diff |
+| the band from 2048 cells with drafts (v22) | 256-dim heads and a plain (`q8_0`, `f16`, ...) cache: while the server does speculative decoding the decode / verify band takes over from the tile kernel at 2048 KV cells (4096 with 8 or 12 query heads per KV head) instead of about 10000, the length where a one-token step crosses.  The tile kernel's time grows with every row of a verify batch, the band's one block of 8 rows does not, so verify batches cross much earlier; every width 1-8 follows, so decode and verify still run one kernel at a given length | `FRANK_FA_BAND_H256_SPEC` (on) | speed/diff |
 | low GQA in the band | 128-dim heads with 1-4 or 8 query heads per KV head and an f16 cache run in the decode / verify band while the server does speculative decoding, for verify batches of at least 6 rows (4 from 12288 cells) once the cache holds 4096 cells: the tile kernel's time grows with every row of a verify batch, the band's one block does not; narrower batches, plain decode and shorter caches keep the tile kernel, which is faster there | `FRANK_FA_BAND_LOWGQA` (auto), `FRANK_FA_BAND_LOWGQA_MIN_KV` (4096), `_MIN_W` (6), `_MIN_W_LONG` (4) | speed/diff |
 | derived mask reused | a hybrid model's graph that reads the derived KQ mask is reused as a plain model's is, instead of being rebuilt for every batch of more than 8 tokens | `FRANK_KQ_MASK_DERIVED_REUSE` (on) | speed |
 
@@ -294,10 +299,13 @@ Batches of 1-16 tokens apart from attention.
 | mmvk | Q4_K / Q5_K / Q6_K matmuls of 1-8 tokens keep the activations in registers across several weight rows; the matmuls that read one input go out as one launch.  The dot product of each weight block with the activations is llama.cpp's own (`vecdotq.cuh`, from v6).  On when llama-server verifies drafts.  IQ4_XS / IQ4_NL / MXFP4 take it too (from v5.4), and NVFP4 (from v5.5); their values change: [lossy parts](#lossy-parts).  Q8_0 weights with K of 4096 or more and 512 rows or more (from v8), each output summed in the order of the stock k-split kernel | `FRANK_MMVK` (2), `FRANK_MMVK_EXT` (23) | speed/diff |
 | Gated DeltaNet verification | each slot keeps two recurrent-state planes (after its last batch, and the one that batch started from) and per-token replay factors instead of one full state per draft token; a partly rejected draft is replayed.  About 1 GiB less VRAM with 2 slots on Qwen3.8-27B.  After a verify batch the state after it is not written: the next batch always starts from the state the batch started from and replays the accepted tokens, also when all were accepted (0.1-0.5% less time per step).  The verify kernel reads and writes the state with non-temporal hints.  A speculative checkpoint (llama-server's save of the state before a draft longer than the snapshots) replays a pending rollback once, in one graph per device, and asking for the state's size replays nothing (from v7: the save 17.8 → 2.5 ms).  Off (`FRANK_RS_ANCHOR=0`, `-sm tensor`): llama.cpp's replay (rdna-boosts' since r400) | `FRANK_RS_ANCHOR` (on), `FRANK_RS_REPLAY_ALL` (on), `FRANK_GDN_NT` (on) | memory, speed |
 | fused decode | the draft model's convolution, the Gated DeltaNet convolution state, the norm before quantization in registers; the Gated DeltaNet output norm inside its gate's Q8_1 kernel for a SiLU gate too (Qwen3.x); the convolution and its state store as one kernel per decode / verify step; one empty block against the gfx1201 grid stall for mmvk, the row lookups, the FA stream-k fixup and the q / k norm pair | switches in [SWITCHES.md](SWITCHES.md); `FRANK_FUSE_GDN_NORM_GATE_SILU`, `FRANK_GDN_CONV_STORE`, `FRANK_GRID_STALL_PAD` (on) | speed |
-| int2 draft head | the DFlash2 draft model's output layer is scored from a resident int2 copy of its weight (asymmetric, 64 values per group); the best 512 of each column are recomputed through mmvk, bit for bit as the plain path computes them, and the rest are set to -inf.  When the true top 16 is not among the 512, only that draft changes, never the verified output.  About 2% less time per step and 0.4 GiB more VRAM (outside `--fit`; if it cannot be allocated the plain path stays).  On with one RDNA4 GPU | `FRANK_HEAD_INT2` (on) | speed |
+| int2 draft head | the output layer of the DFlash2 draft model, and from v24 of an MTP draft (a model's own MTP layer) whose tokens are sampled on the GPU as by default, is scored from a resident int2 copy of its weight (asymmetric, 64 values per group); the best 512 of each column are recomputed through mmvk, bit for bit as the plain path computes them, and the rest are set to -inf.  When the true top 16 (an MTP draft: top 10) is not among the 512, only that draft changes, never the verified output.  About 2% less time per step with DFlash2, which scores a whole draft at once; about 9% with an MTP draft of 5 tokens, which reads the output layer once a token.  0.4 GiB more VRAM (outside `--fit`; if it cannot be allocated the plain path stays).  On with one RDNA4 GPU | `FRANK_HEAD_INT2` (on) | speed |
 | own small kernels | the Q8_1 activation cache, an RMS norm writing the next matmul's Q8_1 rows (with its residual ADD), gated products (UNARY × MUL; from v11 no longer a GLU) and gated norms writing Q8_1, the Gated DeltaNet gate / beta pair, the prefill's narrow-row norm.  Our own code in place of RB's, with the same bits | `FRANK_OWN_FUSE` (on) | speed |
 | k-split verify tail | the k-split matvec of a verify batch sums its partial results by halving, all rows at once | — | speed |
 | IQ3_S in the k-split matvec | on RDNA4 each block copies the 512-entry IQ3_S grid to LDS once, and each weight block is decoded once (grid lookup and signs) for every token of the batch and for the fused gate matrix, instead of once per token; the dot products are those of `vec_dot_iq3_s_q8_1` in the same order, so the output is the same bit for bit (rdna-boosts r583) | — | speed |
+| mmvk's table types load first (v24) | with IQ4_NL, MXFP4 and NVFP4 weights and up to 4 tokens, mmvk loads the weights of all its rows before the arithmetic.  The loop left at the first row past the end of the matrix, and ROCm 10.2.0's clang waited for each row's load before it issued the next; the output is the same bit for bit | — | speed |
+| IQ3_S matmuls of 9-16 tokens as assembly (v24) | the two `mul_mat_q` kernels, ROCm 10.0.0's machine code, embedded like J1's attention kernels ([J1](#j1-attention)); the compiled ones are always built and are the fallback.  The same output | `FRANK_MMQ_ASM` (on) | speed |
+| BF16 matvecs without LTO (v24) | ROCm 10.2's clang compiles the device side with link-time optimization by default (10.0's did not), and with it the `mul_mat_vec_f` kernels of BF16 weights and 3 or more tokens compute the addresses of every token's activations again in each iteration (8 tokens: 198 instructions in the loop instead of 152).  `mmvf.cu` is compiled with `-fno-offload-lto` when the compiler knows the option; the other files are the same or better with LTO.  The same output | — (at build time) | speed |
 | moved recurrent cells | a recurrent cell moved within or out of a batch keeps its rollback snapshot and bound | `FRANK_RS_MOVED_OUT_ROLLBACK` (on) | fix |
 | Q8_1 correction sums | the fused kernels that write Q8_1 rows store the scale times the sum of the rounded values, as `quantize_q8_1` does (official llama.cpp #31247; RB's kernels too) | — | fix |
 | Q8_1 cache key | the activation cache takes only views at their source's own address, so two offset views of one tensor no longer share an entry | — | fix |
@@ -317,7 +325,13 @@ convolution layer).
   al., Gated Delta Networks (above).  K. Shim, M. Lee, I. Choi, Y. Boo, W. Sung, "SVD-Softmax: Fast Softmax Approximation
   on Large Vocabulary Neural Networks", NeurIPS 2017, and Y. Samaga B L, V. Yerram, C. You, S. Bhojanapalli, S. Kumar,
   P. Jain, P. Netrapalli, "HiRE: High Recall Approximate Top-k Estimation for Efficient LLM Inference", arXiv:2402.09360,
-  2024 (a cheap approximation of the output layer picks the candidates, which are then computed exactly).
+  2024 (a cheap approximation of the output layer picks the candidates, which are then computed exactly).  L. Liu, J. Lin,
+  Z. Qu, Y. Ding, Y. Xie, "ENMC: Extreme Near-Memory Classification via Approximate Screening", MICRO 2021 (the same for the
+  output layer of language and translation models, with the approximation in INT4).  R. Weber, H.-J. Schek, S. Blott,
+  "A Quantitative Analysis and Performance Study for Similarity-Search Methods in High-Dimensional Spaces", VLDB 1998 (the
+  VA-file), and H. Li, T. N. Chan, M. L. Yiu, N. Mamoulis, "FEXIPRO: Fast and Exact Inner Product Retrieval in Recommender
+  Systems", SIGMOD 2017 (the same with a copy of the vectors in few bits or integers, for nearest-neighbour and
+  inner-product search).
 
 ## J4 sampling
 
@@ -407,7 +421,7 @@ measured with separate buffers.
 
 ## FW1 K1's and M4's GEMMs from frankenstein-wmma
 
-K1 fp8's and M4's GEMMs run on three kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma) (MIT; its
+K1 fp8's and M4's GEMMs, and from v9 the SwiGLU GEMM of BF16 weights, run on four kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma) (MIT; its
 README gives their origin), embedded at build time with `GGML_HIP_FRANK_WMMA_DIR` ([BUILD.md](BUILD.md#frankenstein-wmma-code-objects)).
 On by default with one gfx1201 and K1 `fp8`; without the build option nothing changes.  A matmul with a weight scale
 (llama.cpp's scaled NVFP4 weights) stays out of the SwiGLU GEMM (v3.1, on r403).
@@ -438,6 +452,7 @@ before v4; nothing else changes (the same bits on Qwen3.8-27B).
 | SwiGLU in the GEMM | a SwiGLU FFN's gate and up matmuls and the GLU as one GEMM over their interleaved rows: the last step computes silu(gate) · up as ggml's GLU kernel does and folds the down projection's channel maxima, so the gate and up outputs are never written | `FRANK_KQ_BLAS_EXT_GLU` (on) | speed |
 | split K (from v5) | where hipBLASLt would split K (its rule: min(⌊K / 64 / 3⌋, ⌊CUs / output tiles⌋) slices), the split-K kernel does the same split in one launch over tiles × slices: slice g reads the K blocks g, g + slices, …, with its own loop count; then hipBLASLt's sum of the slices (0 plus each slice in order, times the B scale, times the row scales) | `FRANK_KQ_BLAS_EXT_SPLIT=0`: one pass over K instead (other bits; for measurements) | speed |
 | M4 (from v2) | M4's MXFP4 weights are converted straight into the fragment layout, its activations too, under the same rule as K1's; a SwiGLU whose gate and up are MXFP4 runs as the GEMM above, and its channel maxima give the down projection's batch maximum, so that pass over the GLU output is left out (the same scale) | as K1's | speed |
+| BF16 SwiGLU (v9) | a SwiGLU FFN with BF16 gate and up weights as one GEMM: hipBLASLt's own kernel for these shapes with the addresses of the weight rows and the last step changed.  A workgroup takes 64 channels, their gate and their up rows, and starts its sum over K where the separate GEMM's workgroup of those rows does, so each row is summed in the same order; the last step computes silu(gate) · up as ggml's GLU kernel does | `FRANK_BF16_GLU` (on) | speed |
 
 Prefill +2.6 / +2.9 / +2.7 % at 8K / 32K / 110K (UD-Q4_K_XL, 2 slots; against `FRANK_KQ_BLAS_EXT_FRAG=0`), the same text;
 the SwiGLU in the GEMM is +1.3 to +1.6 % of it.  M4 (v2): prefill +13.7 / +12.4 / +8.5 % at 8K / 32K / 110K on an MXFP4
@@ -472,6 +487,20 @@ that adds commands or hidden instructions to the conversation (`--no-model-scan`
 checks off; `--chat-template-trust <sha256>` skips the template scan for a template whose exact bytes you have reviewed).  It is our pull request #419 to rdna-boosts as rdna-boosts r476 took it in (block 0018: its r469 metadata rules,
 r472's graded template findings and `--chat-template-trust`), with r481's fix for its issue #478 (the rendering probe
 per template); both checks are on by default here.  Type: guard.
+
+Version 2 (ours) adds two rules.  A link (an http or https URL whose host looks like one) in a template's own text is a
+finding: in its source outside the Jinja comments, where templates cite their sources, and in the text it renders around
+the probe conversations.  It is graded like the instructions a template adds when a message holds some words: a
+template that came with the model file is refused, one you supplied is logged (a system prompt of your own may hold a
+link); a link to a script or a program is refused either way, as before.  And a text-to-speech template, which turns a
+text to speak into the prompt of a speech model and may rewrite it (number normalization, text to phonemes), is now
+rendered too: for the everyday probe texts with no language and voice, six languages and two voices, and what it renders
+must hold no command and no link.  It runs only when the template renders without the model's dictionaries and takes
+any text; one that needs its own format is checked on its source alone.  What it renders is only spoken, never part of
+the conversation or a tool call, and whoever loads the model hears it when testing, so a finding in it (either half) is
+only logged, at INFO, with the template's sha256, which `--chat-template-trust` takes to silence it; the template stays in
+use.  A refusal names the sha256 of each template with a finding, and points to `--chat-template-file` only when the chat
+template has one.
 
 - Code: rdna-boosts (MIT): the changes it made when it took the scan in, and the fix for #478.
 - Reference: A. Fogel, O. Hofman, E. Cohen, R. Vainshtein, "Inference-Time Backdoors via Chat Templates: From LLM Supply
