@@ -186,7 +186,8 @@ carries RFC 3161 timestamps (FreeTSA, DigiCert) and an OpenTimestamps proof, in 
 commit; [`stamps/README.md`](stamps/README.md) says how to check them).  A commit cannot carry its own digest, so the
 folder of a stamped commit is added by the commit right after it.  Stamped so far:
 `0c52fb8fe1d9` (the first commit of this history; the manifest's sha256
-`c00eb793b147159093f46ed436aa7ec03117dc1f4c065460c3b58c6c45ad17fd`), `30d68f40145f`, `d0a804a43920`, `82a8a645fa59`.
+`c00eb793b147159093f46ed436aa7ec03117dc1f4c065460c3b58c6c45ad17fd`), `30d68f40145f`, `d0a804a43920`, `82a8a645fa59`, `56bbfd3dcc6f`
+(version `2026122600`).
 
 ## Notice
 
