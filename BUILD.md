@@ -8,7 +8,7 @@ to repeat the build on either system.
 ## The result
 
 A HIP build of llama.cpp for gfx1201 whose source tree is official llama.cpp at the pinned commit with this repository's
-twenty patch files applied and its assembly kernels copied in, built with four GEMM kernels from
+twenty patch files applied and its assembly kernels copied in, built with five GEMM kernels from
 [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma) embedded.  Nothing else is fetched: the code these
 patches take from [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts) is in the J and G patches
 (MIT; its license and a notice in [`third_party/rdna-boosts/`](third_party/rdna-boosts)).  `llama-server` is all the measurements need
@@ -18,9 +18,9 @@ patches take from [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-r
 
 | what | version |
 |---|---|
-| llama.cpp | commit `6a72ead8115d17ffe8d37bd32d49cd1135548f96` (master, 2026-12-20; it carries no build tag).  If the commit is gone: the tag `pin/llama.cpp-6a72ead81` in [overdoingism/llama-cpp-rdna-boosts](https://github.com/overdoingism/llama-cpp-rdna-boosts), the same commit |
+| llama.cpp | commit `830f776cda5508e407b4fe307090337060b7b63e` of [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) (master, 2026-12-24; it carries no build tag) |
 | this repository | all twenty patch files, in this order: `J1-*` to `J7-*`, `FW1-*`, the `C*` patches, `G1-*` to `G6-*`; then the 40 files of [`kernel-asm/asm/`](kernel-asm/asm) (optional) |
-| frankenstein-wmma | commit `14a923fd7efe68acbed1cc40eaf98321593c97f7` of [overdoingism/frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma): its code objects `frank_v2.co`, `frank_v2_glu.co`, `frank_v2_gsu.co` and `frank_bf16_glu_f32.co`, assembled with the ROCm below ([checkpoints](#checkpoints) for their SHA-256) |
+| frankenstein-wmma | commit `11955d3c8450fac9c92a48087e6a6f1b58b62d5a` of [overdoingism/frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma): its code objects `frank_v2.co`, `frank_v2_glu.co`, `frank_v2_geglu.co`, `frank_v2_gsu.co` and `frank_bf16_glu_f32.co`, assembled with the ROCm below ([checkpoints](#checkpoints) for their SHA-256) |
 | ROCm | 10.2.0 with hipBLASLt.  Linux: AMD's TheRock Python packages `rocm[libraries,devel,device-gfx1201]==10.2.0`; run `rocm-sdk init` once after installing them, which unpacks the `_rocm_sdk_devel` folder, the ROCm root.  HIP compiler: that release's clang (`AMD clang version 24.0.0git`, llvm-project `bdc35841c97f`).  10.0.0 (clang `23.0.0git`, `8f497e0992fb`), the version of earlier releases, works too: with the README's command the output is the same and so is the speed ([HISTORY.md](HISTORY.md) lists where they differ).  Windows: TheRock's `therock-dist-windows-gfx120X-all-10.2.0`, **not tested** (nothing was built or run with it; [pitfalls](#pitfalls)) |
 | compilers, build tools | Linux: GCC 13.3 for C / C++, CMake 3.28, make.  Windows: the SDK's clang for C, C++ and HIP, Visual Studio 2022 (not 2026) for the libraries and tools, CMake 4.3, Ninja, Git for Windows |
 | GPU | gfx1201 (Radeon AI PRO R9700).  gfx1200 takes the same paths but is untested |
@@ -35,7 +35,7 @@ patches take from [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-r
 3. The assembly kernels: `cp <this repository>/kernel-asm/asm/*.s ggml/src/ggml-cuda/kernel-asm/`.  This step is optional: without
    them the build runs the compiled version of those 40 kernels, some of which are slower with ROCm 10.2.0
    ([kernel-asm](kernel-asm/README.md)).
-4. frankenstein-wmma's four code objects, made from its pinned commit with the same ROCm's clang
+4. frankenstein-wmma's five code objects, made from its pinned commit with the same ROCm's clang
    ([below](#frankenstein-wmma-code-objects)).
 5. A HIP build for gfx1201 with the ROCm 10.2.0 compiler and libraries, configured after steps 2 and 3, with
    `GGML_HIP_FRANK_WMMA_DIR` naming the folder of step 4.
@@ -62,13 +62,13 @@ patches take from [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-r
 
 | after | command | tree |
 |---|---|---|
-| the llama.cpp checkout | `git rev-parse HEAD^{tree}` | `ad1374cb99ebff22069537737abc469c39f47fc1` |
-| J1 to J7 | `git add -A`, then `git write-tree` | `88e8eb2529a64ee1ff4586a8cce18cb1a7880157` |
-| FW1 | `git add -A`, then `git write-tree` | `927b5c116351da41166f4f1a105c3ee7a85ff998` |
-| C0001 to C0008 | `git add -A`, then `git write-tree` | `fb770280f458fd40e9683224d8250ebb1d1c03fc` |
-| G1 to G6 (all twenty files) | `git add -A`, then `git write-tree` | `bbf1a617d7848dddc48763e82a2a21c270094f17` |
-| the assembly kernels copied in (40 files) | `git add -A`, then `git write-tree` | `d1fbeabe9728e4ff807e22159ca20907b7da4241` |
-| frankenstein-wmma's code objects | `sha256sum` | with ROCm 10.2.0's clang: `frank_v2.co` `ff5c25c01f132ca6a61babb8aa9d870100c781b1fe29d03b3c79527d80373d06`, `frank_v2_glu.co` `71215faca036c5360b1e337572185aacf369e3f496f778cf4469c706c7cf8ff1`, `frank_v2_gsu.co` `36624334f118b86c63aae4a798df082b3b957c6b882959e9c9ec1dcd464c8216`, `frank_bf16_glu_f32.co` `800328534e24e10251e89bec63524be450af9e5dc07fc782d7f0244c7531df40`.  With 10.0.0's (the same instructions, another linker name in the file): `af5de0cb175c106736e34eee2814d4647dfac098de0ec2a0bbbd0ba63e5b157d`, `e87ee543816ce2d1b12a968ff7976f8589feb3fa9decac9d8329778e02b29a91`, `eba3bdfddac058fb63ffdf4ce4618d80e3857f1cdbee18fe723ea8f23feef093`, `737dac665187f55340d58efc5d2a782215dfd97266c9b1a377cd75d8d74863b6` |
+| the llama.cpp checkout | `git rev-parse HEAD^{tree}` | `4141ed69d5b49a4bf10f78c313cb5d39af46df72` |
+| J1 to J7 | `git add -A`, then `git write-tree` | `879164c8d051fc840a37fcb736606007cbe6f5f1` |
+| FW1 | `git add -A`, then `git write-tree` | `da4cf1bfe6232867de14c44e8e10b327f9a6cb24` |
+| C0001 to C0008 | `git add -A`, then `git write-tree` | `b6bc57fdcb89df9390b26b11adb8cd02ceb5d655` |
+| G1 to G6 (all twenty files) | `git add -A`, then `git write-tree` | `0a99eb0bb443ef0f471c0ac4676a9fe34eaedd6d` |
+| the assembly kernels copied in (40 files) | `git add -A`, then `git write-tree` | `7de0de9675b9dd1bd7c7a06afdea903ebcb05d4a` |
+| frankenstein-wmma's code objects | `sha256sum` | with ROCm 10.2.0's clang: `frank_v2.co` `ff5c25c01f132ca6a61babb8aa9d870100c781b1fe29d03b3c79527d80373d06`, `frank_v2_glu.co` `71215faca036c5360b1e337572185aacf369e3f496f778cf4469c706c7cf8ff1`, `frank_v2_geglu.co` `aba4f07e08f094222d360784d595a232da628ca72d16c0ab789a3de17e13da07`, `frank_v2_gsu.co` `36624334f118b86c63aae4a798df082b3b957c6b882959e9c9ec1dcd464c8216`, `frank_bf16_glu_f32.co` `800328534e24e10251e89bec63524be450af9e5dc07fc782d7f0244c7531df40`.  With 10.0.0's (the same instructions, another linker name in the file): `af5de0cb175c106736e34eee2814d4647dfac098de0ec2a0bbbd0ba63e5b157d`, `e87ee543816ce2d1b12a968ff7976f8589feb3fa9decac9d8329778e02b29a91`, `ec3eb159819ee9dc2b7e3da912d909988f045b97a77973e34eecc36766e417ac`, `eba3bdfddac058fb63ffdf4ce4618d80e3857f1cdbee18fe723ea8f23feef093`, `737dac665187f55340d58efc5d2a782215dfd97266c9b1a377cd75d8d74863b6` |
 
 `git apply` leaves the new files untracked, so the checks after it stage everything first (that changes no file).  A
 build folder named `build*` at the top is ignored by llama.cpp's `.gitignore`; check before configuring if it lives
@@ -76,7 +76,7 @@ elsewhere inside the tree.
 
 ## frankenstein-wmma code objects
 
-FW1's four GEMM kernels come from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma) (MIT) as gfx1201
+FW1's five GEMM kernels come from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma) (MIT) as gfx1201
 code objects, made from assembly by its tools and embedded into `ggml-hip` at build time.  From a checkout of the pinned
 commit, with the ROCm 10.2.0 clang (`$CL` below) and Python 3:
 
@@ -84,16 +84,17 @@ commit, with the ROCm 10.2.0 clang (`$CL` below) and Python 3:
 mkdir -p build
 python3 tools/mkv1.py kernels/ref626/frank626.s build/frank_v2.s --frag
 python3 tools/mkv1.py kernels/ref626/frank626.s build/frank_v2_glu.s --frag --glu
+python3 tools/mkv1.py kernels/ref626/frank626.s build/frank_v2_geglu.s --frag --glu --gelu
 python3 tools/mkvar.py build/frank_v2.s build/frank_v2_gsu.s --gsu
 python3 tools/mkbf16gluf32.py kernels/refbss/tensile_bss.s build/frank_bf16_glu_f32.s
-for k in frank_v2 frank_v2_glu frank_v2_gsu frank_bf16_glu_f32; do
+for k in frank_v2 frank_v2_glu frank_v2_geglu frank_v2_gsu frank_bf16_glu_f32; do
   $CL -x assembler -target amdgcn-amd-amdhsa -mcode-object-version=4 -mcpu=gfx1201 -c -o build/$k.o build/$k.s
   $CL -target amdgcn-amd-amdhsa -mcpu=gfx1201 -fno-rtlib-add-rpath -o build/$k.co build/$k.o
 done
-sha256sum build/frank_v2.co build/frank_v2_glu.co build/frank_v2_gsu.co build/frank_bf16_glu_f32.co
+sha256sum build/frank_v2.co build/frank_v2_glu.co build/frank_v2_geglu.co build/frank_v2_gsu.co build/frank_bf16_glu_f32.co
 ```
 
-These are the commands of its `tools/build.sh` for the four files (the script also builds other kernels and test
+These are the commands of its `tools/build.sh` for the five files (the script also builds other kernels and test
 programs that need hipBLASLt; `ROCM_PATH` points it at the ROCm root), plus `-fno-rtlib-add-rpath`: without it ROCm
 10.2.0's clang writes the folder it is installed in into the file.  On Windows run the same commands in PowerShell with
 `python` and the SDK's `lib\llvm\bin\clang.exe`.  The hashes must equal those under [checkpoints](#checkpoints): they do
@@ -110,7 +111,7 @@ hash differs and the kernels are the same.  Then configure with
 | `GPU_TARGETS` (we also set its older name `AMDGPU_TARGETS`) | `gfx1201` | the GPU the measurements ran on |
 | `GGML_HIP_NO_VMM` | `ON` (the default) | with `OFF` a long context overflows into shared GPU memory on Windows and prefill drops to about a quarter |
 | `FRANK_HIPBLASLT` | `ON` (the default) | links hipBLASLt for the fp8 prefill matmuls (J2's K1 and M4).  The configure log must say `FRANK_HIPBLASLT: hipBLASLt found, FRANK_KQ_BLAS available`; `not found, FRANK_KQ_BLAS compiled out` means the build lacks them |
-| `GGML_HIP_FRANK_WMMA_DIR` | the folder holding `frank_v2.co`, `frank_v2_glu.co`, `frank_v2_gsu.co` and `frank_bf16_glu_f32.co` (step 4) | embeds FW1's GEMM kernels into `ggml-hip`.  The configure log must say `GGML_HIP_FRANK_WMMA_DIR: K1's frankenstein-wmma kernels embedded from ...` and `GGML_HIP_FRANK_WMMA_DIR: the split-K kernel frank_v2_gsu.co embedded too` (without `frank_v2_gsu.co` in the folder the GEMMs hipBLASLt would split stay on hipBLASLt, the same output) and `GGML_HIP_FRANK_WMMA_DIR: the BF16 gate / up / SwiGLU kernel frank_bf16_glu_f32.co embedded too` (without it BF16 weights keep hipBLASLt's GEMMs, the same output); without the option FW1's code is built but has no kernels, and K1's GEMMs all stay on hipBLASLt (the same output, prefill 2.5-2.8 % slower).  Read when configuring: configure again after changing the files |
+| `GGML_HIP_FRANK_WMMA_DIR` | the folder holding `frank_v2.co`, `frank_v2_glu.co`, `frank_v2_geglu.co`, `frank_v2_gsu.co` and `frank_bf16_glu_f32.co` (step 4) | embeds FW1's GEMM kernels into `ggml-hip`.  The configure log must say `GGML_HIP_FRANK_WMMA_DIR: K1's frankenstein-wmma kernels embedded from ...` and `GGML_HIP_FRANK_WMMA_DIR: frank_v2_gsu.co embedded too` (without it the GEMMs hipBLASLt would split stay on hipBLASLt, the same output), `GGML_HIP_FRANK_WMMA_DIR: frank_v2_geglu.co embedded too` (without it a GeGLU runs as a kernel of its own, the same output) and `GGML_HIP_FRANK_WMMA_DIR: the BF16 gate / up / SwiGLU kernel frank_bf16_glu_f32.co embedded too` (without it BF16 weights keep hipBLASLt's GEMMs, the same output); without the option FW1's code is built but has no kernels, and K1's GEMMs all stay on hipBLASLt (the same output, prefill 2.5-2.8 % slower).  Read when configuring: configure again after changing the files |
 | `FRANK_FA_TYPES` | `f16;q4_0;q5_1;q8_0;bf16;iq4_nl` (the default) | the K / V cache types this repository's flash-attention kernels (`fattn-own-*`) compile instances for, read by `ggml/src/ggml-cuda/fattn-own.cmake`; `f16` is always built.  A type left out, a mixed K / V pair and an f8_e4m3 cache run on the f16 instances with K and V converted to f16 (slower; the log names the type to add).  The configure log says `FlashAttention (fattn-own) K/V types: ...`.  Official llama.cpp's `GGML_CUDA_FA_QUANTS` sets only the official kernels' list |
 | `CMAKE_HIP_COMPILER` | ROCm 10.2.0's `lib/llvm/bin/clang` (`clang.exe` on Windows) | otherwise CMake may find another ROCm's compiler |
 | `CMAKE_PREFIX_PATH` | the ROCm root | the HIP, hipBLAS and hipBLASLt CMake packages of the same ROCm |
@@ -125,7 +126,7 @@ them.
 
 All systems:
 
-- Check out the commit, not a branch: `git checkout --detach 6a72ead8115d17ffe8d37bd32d49cd1135548f96`, then compare
+- Check out the commit, not a branch: `git checkout --detach 830f776cda5508e407b4fe307090337060b7b63e`, then compare
   `git rev-parse HEAD^{tree}` with the first checkpoint.
 - `git apply` warns about a new blank line at the end of seven files: two in J2 (`ggml/src/ggml-cuda/gated_delta_net.cuh`,
   `ggml/src/ggml-cuda/lf-kq-blas.cuh`), two in J3 (`ggml/src/ggml-cuda/mmvf.cu`, `ggml/src/ggml-cuda/mmvq.cu`) and three
@@ -134,14 +135,16 @@ All systems:
   output into something that stops reading early (`| head`): the broken pipe ends `git apply` before it writes the files.
 - Compiling `fattn-own-mma-f16-ncols1_32-ncols2_2-no_true16.cu` prints `'-real-true16' is not a recognized feature for this target (ignoring feature)` five times.  It comes from
   the x86 half of that file and is harmless; the flag is meant for its GPU half.
-- ROCm 10.2.0's clang warns `loop not unrolled` 13 times, 12 in `softmax.cu` and one in `ssm-scan.cu`, both official llama.cpp's (10.0.0's does not).
-  Harmless.
+- ROCm 10.2.0's clang warns `loop not unrolled` 13 times, 12 in `softmax.cu` and one in `ssm-scan.cu`, both official llama.cpp's (10.0.0's does not),
+  and GCC of one unused variable in `tools/server/server-context.cpp` (`n_batch_decode`).  Harmless.
 - `kernel-asm/<file>.s was generated from other versions of ...` while configuring: the tree is not the pinned one, or a source was edited.  The build works;
   that kernel runs its compiled version.
 - Configure logs `UI: no assets available - building without an embedded UI` with `LLAMA_USE_PREBUILT_UI=OFF`, and may
   log `UI: download dist.tar.gz... failed` without it.  Harmless: the build works offline, and `llama-server
   --no-webui` does not need the web UI.
-- llama.cpp uses `ccache` by itself when it is installed (`GGML_CCACHE=OFF` turns that off); harmless.
+- llama.cpp uses `ccache` by itself when it is installed (`GGML_CCACHE=OFF` turns that off); harmless for a build from these files.  When you edit the
+  HIP sources yourself, turn it off: ccache looks at the host half of a HIP file only, so an edit inside an `#if` that only the GPU half takes, with the
+  same number of lines, can give back the object from before it.
 - The HIP sources take long to compile and a lot of memory per job: for an earlier release (on rdna-boosts r440) all
   the default targets (679 files) took about 17 minutes with 12 jobs on a 12-core Ryzen 9 3900X.  Lower the job count if
   the machine starts to swap.  The longest single files are `mmvf.cu`, the tile instances in `fattn-own-instances/` and

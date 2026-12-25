@@ -11,7 +11,7 @@ index 59a1d9fe3..0607af810 100644
      subproc.cpp
      subproc.h
 diff --git a/common/common.cpp b/common/common.cpp
-index 1344844ef..a84b9d190 100644
+index f951abb29..d9a0ddae5 100644
 --- a/common/common.cpp
 +++ b/common/common.cpp
 @@ -17,6 +17,7 @@
@@ -39,7 +39,7 @@ index 1344844ef..a84b9d190 100644
  }
  
  void common_params_print_info(const common_params & params, bool print_devices) {
-@@ -2351,6 +2355,15 @@ void common_memory::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, lla
+@@ -2407,6 +2411,15 @@ void common_memory::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, lla
      }
  }
  
@@ -55,7 +55,7 @@ index 1344844ef..a84b9d190 100644
  void common_memory::seq_add(llama_seq_id seq_id, llama_pos p0, llama_pos p1, llama_pos delta) const {
      common_context_seq_add(ctx_tgt, seq_id, p0, p1, delta);
      if (ctx_dft) {
-@@ -3173,6 +3186,64 @@ void common_prompt_checkpoint::update_pos(
+@@ -3251,6 +3264,64 @@ void common_prompt_checkpoint::update_pos(
      this->pos_max  = pos_max;
  }
  
@@ -120,7 +120,7 @@ index 1344844ef..a84b9d190 100644
  void common_prompt_checkpoint::update_tgt(
          llama_context * ctx,
          llama_seq_id seq_id,
-@@ -3183,7 +3254,13 @@ void common_prompt_checkpoint::update_tgt(
+@@ -3261,7 +3332,13 @@ void common_prompt_checkpoint::update_tgt(
  
      const size_t ckpt_size = llama_state_seq_get_size_ext(ctx, seq_id, flags);
  
@@ -135,7 +135,7 @@ index 1344844ef..a84b9d190 100644
  
      const size_t n = llama_state_seq_get_data_ext(ctx, data_tgt.data(), ckpt_size, seq_id, flags);
      if (n != ckpt_size) {
-@@ -3201,7 +3278,13 @@ void common_prompt_checkpoint::update_dft(
+@@ -3279,7 +3356,13 @@ void common_prompt_checkpoint::update_dft(
  
      const size_t ckpt_size = llama_state_seq_get_size_ext(ctx, seq_id, flags);
  
@@ -150,7 +150,7 @@ index 1344844ef..a84b9d190 100644
  
      const size_t n = llama_state_seq_get_data_ext(ctx, data_dft.data(), ckpt_size, seq_id, flags);
      if (n != ckpt_size) {
-@@ -3221,7 +3304,8 @@ bool common_prompt_checkpoint::load_tgt(
+@@ -3299,7 +3382,8 @@ bool common_prompt_checkpoint::load_tgt(
          return true;
      }
  
@@ -160,7 +160,7 @@ index 1344844ef..a84b9d190 100644
      return n == data_tgt.size();
  }
  
-@@ -3237,7 +3321,8 @@ bool common_prompt_checkpoint::load_dft(
+@@ -3315,7 +3399,8 @@ bool common_prompt_checkpoint::load_dft(
          return true;
      }
  
@@ -171,10 +171,10 @@ index 1344844ef..a84b9d190 100644
  }
  
 diff --git a/common/common.h b/common/common.h
-index d1ae0fcdd..0add84e3c 100644
+index b988c9449..5585a19ab 100644
 --- a/common/common.h
 +++ b/common/common.h
-@@ -916,6 +916,8 @@ struct common_params {
+@@ -919,6 +919,8 @@ struct common_params {
  // call once at the start of a program if it uses libcommon
  // initializes the logging system and prints info about the build
  void common_init();
@@ -183,7 +183,7 @@ index d1ae0fcdd..0add84e3c 100644
  
  void common_params_print_info(const common_params & params, bool print_devices = true);
  std::string common_params_get_system_info(const common_params & params);
-@@ -1231,6 +1233,13 @@ struct common_memory {
+@@ -1240,6 +1242,13 @@ struct common_memory {
      void seq_rm (llama_seq_id seq_id, llama_pos p0, llama_pos p1) const;
      void seq_add(llama_seq_id seq_id, llama_pos p0, llama_pos p1, llama_pos delta) const;
      void seq_cp (llama_seq_id seq_id_src, llama_seq_id seq_id_dst, llama_pos p0, llama_pos p1) const;
@@ -197,7 +197,7 @@ index d1ae0fcdd..0add84e3c 100644
  };
  
  //
-@@ -1453,6 +1462,29 @@ enum ggml_opt_optimizer_type common_opt_get_optimizer(const char *);
+@@ -1470,6 +1479,29 @@ enum ggml_opt_optimizer_type common_opt_get_optimizer(const char *);
  //
  
  // leave default-inserted elements uninitialized; callers must fill them before use
@@ -227,7 +227,7 @@ index d1ae0fcdd..0add84e3c 100644
  template <typename T>
  struct common_no_init_allocator : std::allocator<T> {
      template <typename U> struct rebind { using other = common_no_init_allocator<U>; };
-@@ -1462,25 +1494,25 @@ struct common_no_init_allocator : std::allocator<T> {
+@@ -1479,25 +1511,25 @@ struct common_no_init_allocator : std::allocator<T> {
  
      template <typename U> void construct(U * p) { ::new ((void *) p) U; }
  
@@ -266,10 +266,10 @@ index d1ae0fcdd..0add84e3c 100644
  
 diff --git a/common/renamed-env.cpp b/common/renamed-env.cpp
 new file mode 100644
-index 000000000..0342a8b92
+index 000000000..d22d25ec2
 --- /dev/null
 +++ b/common/renamed-env.cpp
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,190 @@
 +// The switches of this patch set were renamed to FRANK_* (2026-11): a script that still sets an old name would silently get
 +// the default, so common_init() warns once for every old name it finds in the environment, and once for each removed switch.
 +// Only read at startup.
@@ -371,7 +371,6 @@ index 000000000..0342a8b92
 +        { "GGML_CUDA_TQ", "FRANK_TQ" },
 +        { "GGML_CUDA_TQ_CENSUS", "FRANK_TQ_CENSUS" },
 +        { "GGML_CUDA_TQ_FUSE", "FRANK_TQ_FUSE" },
-+        { "GGML_GLU_INPLACE", "FRANK_GLU_INPLACE" },
 +        { "GGML_HIP_FA_BAND_H128_MIN_WORK", "FRANK_FA_BAND_H128_MIN_WORK" },
 +        { "GGML_HIP_FA_BAND_WMMA_H128", "FRANK_FA_BAND_WMMA_H128" },
 +        { "GGML_LF_FAST_TOPK", "FRANK_FAST_TOPK" },
@@ -567,10 +566,10 @@ index 000000000..25b45eb66
 +    return &bufts[device];
 +}
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 64eda341e..23379533b 100644
+index be9cb07a3..eaf9262ab 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -1541,6 +1541,19 @@ static void ggml_backend_cuda_buffer_get_tensor(ggml_backend_buffer_t buffer, co
+@@ -1585,6 +1585,19 @@ static void ggml_backend_cuda_buffer_get_tensor(ggml_backend_buffer_t buffer, co
      ggml_backend_cuda_buffer_context * ctx = (ggml_backend_cuda_buffer_context *) buffer->context;
  
      ggml_cuda_set_device(ctx->device);
@@ -591,10 +590,10 @@ index 64eda341e..23379533b 100644
      CUDA_CHECK(cudaStreamSynchronize(cudaStreamPerThread));
  }
 diff --git a/include/llama.h b/include/llama.h
-index e21e63180..43173ce09 100644
+index 149d26e03..44aeae313 100644
 --- a/include/llama.h
 +++ b/include/llama.h
-@@ -957,13 +957,49 @@ extern "C" {
+@@ -961,13 +961,49 @@ extern "C" {
  // Getting the state for a seq_id with this flag invalidates all prior states gotten for that seq_id with this flag.
  #define LLAMA_STATE_SEQ_FLAGS_ON_DEVICE 2
  
@@ -645,7 +644,7 @@ index e21e63180..43173ce09 100644
              struct llama_context * ctx,
                           uint8_t * dst,
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index b9f3637b8..628b33fb4 100644
+index 8f142604a..2a87e666c 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
 @@ -26,6 +26,7 @@
@@ -665,7 +664,7 @@ index b9f3637b8..628b33fb4 100644
  //
  // llama_context
  //
-@@ -946,6 +949,20 @@ llama_context::llama_context(
+@@ -970,6 +973,20 @@ llama_context::llama_context(
  }
  
  llama_context::~llama_context() {
@@ -686,7 +685,7 @@ index b9f3637b8..628b33fb4 100644
      // wait for any pending asynchronous copies into the output buffers before they are freed
      synchronize();
  
-@@ -1747,6 +1764,7 @@ bool llama_context::memory_update(bool optimize) {
+@@ -1787,6 +1804,7 @@ bool llama_context::memory_update(bool optimize) {
          gf_res_prev_active = nullptr;
          gf_res_prev_active_alt = nullptr;
  
@@ -694,7 +693,7 @@ index b9f3637b8..628b33fb4 100644
          // the memory update graphs use the compute buffer without the MoE cache banks
          if (moe_cache) {
              moe_cache->borrow_invalidate();
-@@ -2756,6 +2774,9 @@ bool llama_context::set_adapter_cvec(
+@@ -2812,6 +2830,9 @@ bool llama_context::set_adapter_cvec(
  }
  
  llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype, llama_memory_context_i * mctx, ggml_status & ret) {
@@ -704,7 +703,7 @@ index b9f3637b8..628b33fb4 100644
      if (mctx && !mctx->apply()) {
          LLAMA_LOG_ERROR("%s: failed to apply memory context\n", __func__);
          ret = GGML_STATUS_FAILED;
-@@ -4565,10 +4586,485 @@ private:
+@@ -4621,10 +4642,485 @@ private:
      size_t size_written = 0;
  };
  
@@ -1191,7 +1190,7 @@ index b9f3637b8..628b33fb4 100644
  
      ~llama_io_write_host() {
          if (flush_async()) {
-@@ -4643,8 +5139,281 @@ private:
+@@ -4699,8 +5195,281 @@ private:
  };
  
  class llama_io_read_host : public llama_io_read_i {
@@ -1474,7 +1473,7 @@ index b9f3637b8..628b33fb4 100644
  
      ~llama_io_read_host() {
          if (flush_async()) {
-@@ -5158,7 +5927,8 @@ size_t llama_context::state_get_size() {
+@@ -5214,7 +5983,8 @@ size_t llama_context::state_get_size() {
  }
  
  size_t llama_context::state_get_data(uint8_t * dst, size_t size) {
@@ -1484,7 +1483,7 @@ index b9f3637b8..628b33fb4 100644
      try {
          return state_write_data(io);
      } catch (const std::exception & err) {
-@@ -5168,7 +5938,8 @@ size_t llama_context::state_get_data(uint8_t * dst, size_t size) {
+@@ -5224,7 +5994,8 @@ size_t llama_context::state_get_data(uint8_t * dst, size_t size) {
  }
  
  size_t llama_context::state_set_data(const uint8_t * src, size_t size) {
@@ -1494,7 +1493,7 @@ index b9f3637b8..628b33fb4 100644
      try {
          return state_read_data(io);
      } catch (const std::exception & err) {
-@@ -5194,11 +5965,24 @@ size_t llama_context::state_seq_get_size(llama_seq_id seq_id, llama_state_seq_fl
+@@ -5250,11 +6021,24 @@ size_t llama_context::state_seq_get_size(llama_seq_id seq_id, llama_state_seq_fl
  }
  
  size_t llama_context::state_seq_get_data(llama_seq_id seq_id, uint8_t * dst, size_t size, llama_state_seq_flags flags) {
@@ -1520,7 +1519,7 @@ index b9f3637b8..628b33fb4 100644
      }
  
      try {
-@@ -5208,12 +5992,25 @@ size_t llama_context::state_seq_get_data(llama_seq_id seq_id, uint8_t * dst, siz
+@@ -5264,12 +6048,25 @@ size_t llama_context::state_seq_get_data(llama_seq_id seq_id, uint8_t * dst, siz
          return state_seq_write_data(*io, seq_id, flags);
      } catch (const std::exception & err) {
          LLAMA_LOG_ERROR("%s: error saving state: %s\n", __func__, err.what());
@@ -1547,7 +1546,7 @@ index b9f3637b8..628b33fb4 100644
  
      try {
          if (flags & LLAMA_STATE_SEQ_FLAGS_ON_DEVICE) {
-@@ -5253,6 +6050,7 @@ size_t llama_context::state_seq_set_data(llama_seq_id seq_id, const uint8_t * sr
+@@ -5309,6 +6106,7 @@ size_t llama_context::state_seq_set_data(llama_seq_id seq_id, const uint8_t * sr
  }
  
  bool llama_context::state_load_file(const char * filepath, llama_token * tokens_out, size_t n_token_capacity, size_t * n_token_count_out) {
@@ -1555,7 +1554,7 @@ index b9f3637b8..628b33fb4 100644
      llama_file file(filepath, "rb");
  
      // sanity checks
-@@ -5296,6 +6094,7 @@ bool llama_context::state_load_file(const char * filepath, llama_token * tokens_
+@@ -5352,6 +6150,7 @@ bool llama_context::state_load_file(const char * filepath, llama_token * tokens_
  }
  
  bool llama_context::state_save_file(const char * filepath, const llama_token * tokens, size_t n_token_count) {
@@ -1563,7 +1562,7 @@ index b9f3637b8..628b33fb4 100644
      llama_file file(filepath, "wb");
  
      file.write_u32(LLAMA_SESSION_MAGIC);
-@@ -5313,6 +6112,7 @@ bool llama_context::state_save_file(const char * filepath, const llama_token * t
+@@ -5369,6 +6168,7 @@ bool llama_context::state_save_file(const char * filepath, const llama_token * t
  }
  
  size_t llama_context::state_seq_load_file(llama_seq_id seq_id, const char * filepath, llama_token * tokens_out, size_t n_token_capacity, size_t * n_token_count_out) {
@@ -1571,7 +1570,7 @@ index b9f3637b8..628b33fb4 100644
      llama_file file(filepath, "rb");
  
      // version checks
-@@ -5367,6 +6167,7 @@ size_t llama_context::state_seq_load_file(llama_seq_id seq_id, const char * file
+@@ -5423,6 +6223,7 @@ size_t llama_context::state_seq_load_file(llama_seq_id seq_id, const char * file
  }
  
  size_t llama_context::state_seq_save_file(llama_seq_id seq_id, const char * filepath, const llama_token * tokens, size_t n_token_count) {
@@ -1579,7 +1578,7 @@ index b9f3637b8..628b33fb4 100644
      llama_file file(filepath, "wb");
  
      file.write_u32(LLAMA_STATE_SEQ_MAGIC);
-@@ -5432,6 +6233,10 @@ size_t llama_context::state_read_data(llama_io_read_i & io) {
+@@ -5488,6 +6289,10 @@ size_t llama_context::state_read_data(llama_io_read_i & io) {
      return io.n_bytes();
  }
  
@@ -1590,7 +1589,7 @@ index b9f3637b8..628b33fb4 100644
  size_t llama_context::state_seq_write_data(llama_io_write_i & io, llama_seq_id seq_id, llama_state_seq_flags flags) {
      if (memory) {
          memory->state_write(io, seq_id, flags);
-@@ -6633,11 +7438,32 @@ size_t llama_state_seq_get_size_ext(llama_context * ctx, llama_seq_id seq_id, ll
+@@ -6691,11 +7496,32 @@ size_t llama_state_seq_get_size_ext(llama_context * ctx, llama_seq_id seq_id, ll
      return ctx->state_seq_get_size(seq_id, flags);
  }
  
@@ -1726,10 +1725,10 @@ index 626b7abfa..97880ee1a 100644
      // training
      ggml_opt_context_t opt_ctx = nullptr;
 diff --git a/src/llama-ext.h b/src/llama-ext.h
-index f5ff542b5..59b7a7e74 100644
+index 587b5c013..db7a25c9d 100644
 --- a/src/llama-ext.h
 +++ b/src/llama-ext.h
-@@ -180,6 +180,20 @@ LLAMA_API std::vector<ggml_backend_buffer_t> llama_memory_get_buffers(const llam
+@@ -183,6 +183,20 @@ LLAMA_API std::vector<ggml_backend_buffer_t> llama_memory_get_buffers(const llam
  // callers must also check the model weights and adapters
  LLAMA_API uint64_t llama_state_seq_compat_id(const llama_context * ctx);
  
@@ -1778,10 +1777,10 @@ index 497f31d55..dad03d066 100644
  
      //
 diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
-index a1a7ac895..8a91586e4 100644
+index 63c69551e..db674c39d 100644
 --- a/src/llama-kv-cache.cpp
 +++ b/src/llama-kv-cache.cpp
-@@ -458,6 +458,8 @@ void llama_kv_cache::clear(bool data) {
+@@ -554,6 +554,8 @@ void llama_kv_cache::clear(bool data) {
          v_heads[s] = 0;
      }
  
@@ -1789,8 +1788,8 @@ index a1a7ac895..8a91586e4 100644
 +
      if (data) {
          for (auto & [_, buf] : ctxs_bufs) {
-             ggml_backend_buffer_clear(buf.get(), 0);
-@@ -492,6 +494,10 @@ bool llama_kv_cache::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1) {
+ #if defined(__linux__) || defined(__APPLE__)
+@@ -627,6 +629,10 @@ bool llama_kv_cache::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1) {
          if (new_head != cells.size() && new_head < head) {
              head = new_head;
          }
@@ -1801,7 +1800,7 @@ index a1a7ac895..8a91586e4 100644
      } else {
          // match any sequence
          for (uint32_t s = 0; s < n_stream; ++s) {
-@@ -518,6 +524,8 @@ bool llama_kv_cache::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1) {
+@@ -653,6 +659,8 @@ bool llama_kv_cache::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1) {
                  head = new_head;
              }
          }
@@ -1810,7 +1809,7 @@ index a1a7ac895..8a91586e4 100644
      }
  
      return true;
-@@ -532,6 +540,8 @@ void llama_kv_cache::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, ll
+@@ -667,6 +675,8 @@ void llama_kv_cache::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, ll
      GGML_ASSERT(seq_id_src >= 0 && (size_t) seq_id_src < seq_to_stream.size());
      GGML_ASSERT(seq_id_dst >= 0 && (size_t) seq_id_dst < seq_to_stream.size());
  
@@ -1819,7 +1818,7 @@ index a1a7ac895..8a91586e4 100644
      const auto s0 = seq_to_stream[seq_id_src];
      const auto s1 = seq_to_stream[seq_id_dst];
  
-@@ -636,6 +646,8 @@ void llama_kv_cache::seq_keep(llama_seq_id seq_id) {
+@@ -771,6 +781,8 @@ void llama_kv_cache::seq_keep(llama_seq_id seq_id) {
          }
      }
  
@@ -1828,7 +1827,7 @@ index a1a7ac895..8a91586e4 100644
      // If we freed up a slot, set head to it so searching can start there.
      if (new_head != cells.size() && new_head < head) {
          head = new_head;
-@@ -991,6 +1003,10 @@ llama_memory_context_ptr llama_kv_cache::init_update(llama_context * lctx, bool
+@@ -1126,6 +1138,10 @@ llama_memory_context_ptr llama_kv_cache::init_update(llama_context * lctx, bool
  llama_kv_cache::slot_info_vec_t llama_kv_cache::prepare(const std::vector<llama_ubatch> & ubatches) {
      llama_kv_cache::slot_info_vec_t res;
  
@@ -1839,7 +1838,7 @@ index a1a7ac895..8a91586e4 100644
      struct state_t {
          slot_info sinfo; // slot info for the ubatch
  
-@@ -2737,6 +2753,39 @@ ggml_cgraph * llama_kv_cache::build_graph_shift(llm_graph_result * res, llama_co
+@@ -2872,6 +2888,39 @@ ggml_cgraph * llama_kv_cache::build_graph_shift(llm_graph_result * res, llama_co
      return gf;
  }
  
@@ -1880,10 +1879,10 @@ index a1a7ac895..8a91586e4 100644
      // TODO: refactor [TAG_KV_CACHE_SHARE_CELLS]
      if (other) {
 diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
-index 2cbf961e5..fe4e53978 100644
+index 318943642..5980b4c50 100644
 --- a/src/llama-kv-cache.h
 +++ b/src/llama-kv-cache.h
-@@ -150,6 +150,19 @@ public:
+@@ -161,6 +161,19 @@ public:
      bool seq_rm  (llama_seq_id seq_id,                              llama_pos p0, llama_pos p1) override;
      void seq_cp  (llama_seq_id seq_id_src, llama_seq_id seq_id_dst, llama_pos p0, llama_pos p1) override;
      void seq_keep(llama_seq_id seq_id)                                                          override;
@@ -1903,7 +1902,7 @@ index 2cbf961e5..fe4e53978 100644
      void seq_add (llama_seq_id seq_id,                              llama_pos p0, llama_pos p1, llama_pos shift) override;
      void seq_div (llama_seq_id seq_id,                              llama_pos p0, llama_pos p1, int d) override;
  
-@@ -161,6 +174,7 @@ public:
+@@ -174,6 +187,7 @@ public:
      // state write/load
  
      void state_write(llama_io_write_i & io, llama_seq_id seq_id = -1, llama_state_seq_flags flags = 0) const override;
@@ -1911,7 +1910,7 @@ index 2cbf961e5..fe4e53978 100644
      void state_read (llama_io_read_i  & io, llama_seq_id seq_id = -1, llama_state_seq_flags flags = 0) override;
  
      //
-@@ -419,6 +433,29 @@ private:
+@@ -442,6 +456,29 @@ private:
  
      std::vector<kv_layer> layers;
  
@@ -2344,7 +2343,7 @@ index 52c885ac9..11dc5d28d 100644
  
      //
 diff --git a/src/llama-memory-hybrid.cpp b/src/llama-memory-hybrid.cpp
-index a93e256b0..d08b47671 100644
+index b594a2e50..c7f4543cc 100644
 --- a/src/llama-memory-hybrid.cpp
 +++ b/src/llama-memory-hybrid.cpp
 @@ -1,3 +1,5 @@
@@ -2353,7 +2352,7 @@ index a93e256b0..d08b47671 100644
  #include "llama-memory-hybrid.h"
  
  #include "llama-impl.h"
-@@ -190,6 +192,10 @@ std::map<ggml_backend_buffer_type_t, size_t> llama_memory_hybrid::memory_breakdo
+@@ -200,6 +202,10 @@ std::map<ggml_backend_buffer_type_t, size_t> llama_memory_hybrid::memory_breakdo
      return mb;
  }
  
@@ -2364,7 +2363,7 @@ index a93e256b0..d08b47671 100644
  void llama_memory_hybrid::state_write(llama_io_write_i & io, llama_seq_id seq_id, llama_state_seq_flags flags) const {
      mem_attn->state_write(io, seq_id, flags);
      mem_recr->state_write(io, seq_id, flags);
-@@ -272,6 +278,11 @@ llama_memory_status llama_memory_hybrid_context::get_status() const {
+@@ -282,6 +288,11 @@ llama_memory_status llama_memory_hybrid_context::get_status() const {
      return status;
  }
  
@@ -2377,7 +2376,7 @@ index a93e256b0..d08b47671 100644
      assert(status == LLAMA_MEMORY_STATUS_SUCCESS);
      return ubatches[i_next];
 diff --git a/src/llama-memory-hybrid.h b/src/llama-memory-hybrid.h
-index b4df21f15..70c683b57 100644
+index 305e25289..db4e31d2a 100644
 --- a/src/llama-memory-hybrid.h
 +++ b/src/llama-memory-hybrid.h
 @@ -1,3 +1,5 @@
@@ -2386,7 +2385,7 @@ index b4df21f15..70c683b57 100644
  #pragma once
  
  #include "llama-batch.h"
-@@ -75,6 +77,7 @@ public:
+@@ -80,6 +82,7 @@ public:
      // state write/load
  
      void state_write(llama_io_write_i & io, llama_seq_id seq_id = -1, llama_state_seq_flags flags = 0) const override;
@@ -2394,7 +2393,7 @@ index b4df21f15..70c683b57 100644
      void state_read (llama_io_read_i  & io, llama_seq_id seq_id = -1, llama_state_seq_flags flags = 0)       override;
  
      //
-@@ -121,6 +124,11 @@ public:
+@@ -126,6 +129,11 @@ public:
      llama_memory_status  get_status() const override;
      const llama_ubatch & get_ubatch() const override;
  
@@ -2543,7 +2542,7 @@ index 7eb22bd82..b0c3197c8 100644
 +    return true;
 +}
 diff --git a/src/llama-memory.h b/src/llama-memory.h
-index ffd52868e..33c50d3c5 100644
+index f56520294..bf6a9b77b 100644
 --- a/src/llama-memory.h
 +++ b/src/llama-memory.h
 @@ -1,3 +1,5 @@
@@ -2565,7 +2564,7 @@ index ffd52868e..33c50d3c5 100644
  };
  
  using llama_memory_context_ptr = std::unique_ptr<llama_memory_context_i>;
-@@ -161,6 +169,10 @@ struct llama_memory_i {
+@@ -164,6 +172,10 @@ struct llama_memory_i {
      //
  
      virtual void state_write(llama_io_write_i & io, llama_seq_id seq_id = -1, llama_state_seq_flags flags = 0) const = 0;
@@ -3355,7 +3354,7 @@ index 000000000..d90b8f939
 +// whether a copy into `buf` has to be staged (a meta buffer)
 +bool llama_state_copy_bounces(ggml_backend_buffer_t buf);
 diff --git a/tools/server/server-common.h b/tools/server/server-common.h
-index 3fc319a7d..55988106b 100644
+index db012dc0e..e8676a2e7 100644
 --- a/tools/server/server-common.h
 +++ b/tools/server/server-common.h
 @@ -1,3 +1,5 @@
@@ -3370,9 +3369,9 @@ index 3fc319a7d..55988106b 100644
      bool force_pure_content = false;
 -    std::string json_schema;
 +    std::string json_schema;                      // server : the --json-schema the output-format grammar was built from
+     bool prompt_hints = true;
  };
  
- // used by /completions endpoint
 diff --git a/tools/server/server-context-own-restore.inc b/tools/server/server-context-own-restore.inc
 new file mode 100644
 index 000000000..791ec3a8a
@@ -3504,10 +3503,10 @@ index 000000000..225194b54
 +        return e == nullptr || atoi(e) != 0;
 +    }();
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 0f8cffe5f..068fa689c 100644
+index 86767f064..78f3ce4d0 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -406,11 +406,19 @@ struct server_slot {
+@@ -463,11 +463,19 @@ struct server_slot {
      slot_state   preempt_state = SLOT_STATE_IDLE;
      uint64_t     preempt_epoch = 0;
  
@@ -3528,7 +3527,7 @@ index 0f8cffe5f..068fa689c 100644
          const int64_t t_start = ggml_time_us();
  
          const size_t cur_size_tgt =           llama_state_seq_get_size_ext(ctx_tgt, id, LLAMA_STATE_SEQ_FLAGS_NONE);
-@@ -426,8 +434,10 @@ struct server_slot {
+@@ -483,8 +491,10 @@ struct server_slot {
              return false;
          }
  
@@ -3541,7 +3540,7 @@ index 0f8cffe5f..068fa689c 100644
          if (n_tgt != cur_size_tgt || n_dft != cur_size_dft) {
              SLT_ERR(*this, "%s", "failed to save complete prompt state\n");
              prompt_cache.states.pop_back();
-@@ -440,6 +450,12 @@ struct server_slot {
+@@ -497,6 +507,12 @@ struct server_slot {
      }
  
      bool prompt_load(server_prompt_cache & prompt_cache, const server_tokens & tokens, const std::vector<common_adapter_lora_info> & lora_new) {
@@ -3554,7 +3553,7 @@ index 0f8cffe5f..068fa689c 100644
          bool res = prompt_cache.load(prompt, tokens, lora_new, ctx_tgt, ctx_dft, id, n_ctx);
          if (!res) {
              SLT_WRN(*this, "%s", "failed to load prompt from cache\n");
-@@ -487,6 +503,16 @@ struct server_slot {
+@@ -544,6 +560,16 @@ struct server_slot {
      // not in server_slot_stats to avoid copying to every task result
      std::vector<uint64_t> n_accepted_per_pos;
  
@@ -3571,7 +3570,7 @@ index 0f8cffe5f..068fa689c 100644
      std::function<void(int /* id_slot */)>   callback_on_release;
      std::function<void(const server_slot &)> callback_on_reset; // called before reset()
  
-@@ -1258,6 +1284,29 @@ private:
+@@ -1264,6 +1290,29 @@ private:
  
  #include "server-context-own-switches.inc" // LLAMA_SERVER_KV_ADMIT(_RESERVE) / _KV_FULL_STOP / _LAZY_IDLE_SLOTS / _PARK_IDLE_SLOTS / _CKPT_REUSE
  
@@ -3601,7 +3600,7 @@ index 0f8cffe5f..068fa689c 100644
      // The prompt tail, a switch of K1 (FRANK_KQ_BLAS_TAIL; unset: on as own with FRANK_KQ_BLAS=fp8b, off otherwise): a completion prompt long enough
      // (FRANK_KQ_BLAS_TAIL_MIN_CTX) ends a batch FRANK_KQ_BLAS_TAIL_N tokens (256) before its end, when that batch would otherwise
      // hold FRANK_PP_TAIL_MIN (384) of its tokens or more.  Its last tokens then run in a batch below the size K1 takes (384
-@@ -1437,6 +1486,50 @@ private:
+@@ -1443,6 +1492,50 @@ private:
      }();
      static constexpr size_t SPEC_CKPT_DEVICE_HEADROOM = 512ull << 20;
  
@@ -3652,7 +3651,7 @@ index 0f8cffe5f..068fa689c 100644
      // the one GPU the target runs on, nullptr when there are several (a split model) or none
      ggml_backend_dev_t spec_ckpt_gpu() const {
          std::vector<ggml_backend_dev_t> gpus;
-@@ -1518,6 +1611,10 @@ private:
+@@ -1524,6 +1617,10 @@ private:
              if (v->empty()) {
                  continue;
              }
@@ -3663,7 +3662,7 @@ index 0f8cffe5f..068fa689c 100644
              if (ckpt_spare.size() < 4) {
                  ckpt_spare.push_back(std::move(*v));
              } else {
-@@ -1531,8 +1628,13 @@ private:
+@@ -1537,8 +1634,13 @@ private:
          }
      }
  
@@ -3678,7 +3677,7 @@ index 0f8cffe5f..068fa689c 100644
          for (auto it = ckpt_spare.begin(); it != ckpt_spare.end(); ++it) {
              if (it->size() == n) {
                  common_state_data v = std::move(*it);
-@@ -2185,6 +2287,33 @@ private:
+@@ -2191,6 +2293,33 @@ private:
          }
          SRV_TRC("%s", "for more info see https://github.com/ggml-org/llama.cpp/pull/16391\n");
  
@@ -3712,7 +3711,7 @@ index 0f8cffe5f..068fa689c 100644
          if (params_base.n_ctx_checkpoints > 0) {
              SRV_TRC("context checkpoints enabled, max = %d, min spacing = %d\n",
                      params_base.n_ctx_checkpoints, params_base.checkpoint_min_step);
-@@ -2501,13 +2630,69 @@ private:
+@@ -2505,13 +2634,69 @@ private:
      void update_prompt_cache(server_slot & slot, const server_task & task) {
          SRV_TRC("%s", "updating prompt cache\n");
  
@@ -3785,7 +3784,7 @@ index 0f8cffe5f..068fa689c 100644
              slot.prompt_clear();
  
              // with a unified KV cache, the restore can fail because idle slots still hold the cells it needs
-@@ -2517,29 +2702,138 @@ private:
+@@ -2521,29 +2706,138 @@ private:
  
                  SLT_INF(slot, "%s", "retrying prompt restore after clearing idle slots\n");
  
@@ -3927,7 +3926,7 @@ index 0f8cffe5f..068fa689c 100644
          for (auto & slot : slots) {
              if (slot.is_processing()) {
                  continue;
-@@ -3362,6 +3656,28 @@ private:
+@@ -3405,6 +3699,28 @@ private:
      void create_checkpoint(server_slot & slot, const int64_t n_tokens_cur, llama_pos pos_min, llama_pos pos_max) {
          const int id_task = slot.task->id;
  
@@ -3956,7 +3955,7 @@ index 0f8cffe5f..068fa689c 100644
          // the checkpoints of the current task, of the last min-step tokens and the oldest one are kept
          // before the last min-step tokens, only the newest checkpoint of every min-step span is kept
          {
-@@ -3382,6 +3698,8 @@ private:
+@@ -3425,6 +3741,8 @@ private:
                      SLT_TRC(slot, "erasing context checkpoint too close to a later one (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", size = %.3f MiB)\n",
                              cur.pos_min, cur.pos_max, cur.n_tokens, (float) cur.size() / 1024 / 1024);
  
@@ -3965,7 +3964,7 @@ index 0f8cffe5f..068fa689c 100644
                      it = slot.prompt.checkpoints.erase(it);
                      continue;
                  }
-@@ -3392,7 +3710,8 @@ private:
+@@ -3435,7 +3753,8 @@ private:
  
          while (slot.prompt.checkpoints.size() >= (size_t) params_base.n_ctx_checkpoints) {
              // make room for the new checkpoint, if needed
@@ -3975,7 +3974,7 @@ index 0f8cffe5f..068fa689c 100644
  
              SLT_WRN(slot, "erasing old context checkpoint (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", size = %.3f MiB)\n",
                      cur.pos_min, cur.pos_max, cur.n_tokens, (float) cur.size() / 1024 / 1024);
-@@ -3406,6 +3725,7 @@ private:
+@@ -3449,6 +3768,7 @@ private:
              for (auto it = slot.prompt.checkpoints.begin(); it != slot.prompt.checkpoints.end(); ) {
                  if ((*it)->n_tokens == n_tokens_new) {
                      SLT_TRC(slot, "superseding context checkpoint at n_tokens = %" PRId64 "\n", (*it)->n_tokens);
@@ -3983,7 +3982,7 @@ index 0f8cffe5f..068fa689c 100644
                      it = slot.prompt.checkpoints.erase(it);
                  } else {
                      ++it;
-@@ -3423,8 +3743,16 @@ private:
+@@ -3466,8 +3786,16 @@ private:
          //       this is not true for SWA models: https://github.com/ggml-org/llama.cpp/pull/24411#issuecomment-4677983225
          cur.update_pos(slot.prompt.n_tokens() - n_tokens_cur, pos_min, pos_max);
  
@@ -4002,7 +4001,7 @@ index 0f8cffe5f..068fa689c 100644
          // stash the draft's speculative state with the checkpoint
          common_speculative_get_state(spec.get(), slot.id, cur.data_spec);
  
-@@ -3658,6 +3986,11 @@ private:
+@@ -3701,6 +4029,11 @@ private:
              SRV_DBG("decoding, decline task, id_task = %d\n", task.id);
              return false;
          }
@@ -4014,7 +4013,7 @@ index 0f8cffe5f..068fa689c 100644
  
          switch (task.type) {
              case SERVER_TASK_TYPE_COMPLETION:
-@@ -3748,7 +4081,16 @@ private:
+@@ -3791,7 +4124,16 @@ private:
                          slot->state = SLOT_STATE_WAIT_OTHER;
                      }
  
@@ -4032,7 +4031,7 @@ index 0f8cffe5f..068fa689c 100644
                  } break;
              case SERVER_TASK_TYPE_CANCEL:
                  {
-@@ -4747,6 +5089,24 @@ private:
+@@ -4790,6 +5132,24 @@ private:
      }
  
      void update_slots() {
@@ -4057,7 +4056,7 @@ index 0f8cffe5f..068fa689c 100644
          step_loop_try();
  #ifdef DEBUG_TIMINGS
          static int64_t t_prev = 0;
-@@ -5271,6 +5631,11 @@ private:
+@@ -5314,6 +5674,11 @@ private:
                      return;
                  }
  
@@ -4069,7 +4068,7 @@ index 0f8cffe5f..068fa689c 100644
                  // paused because the KV cache was full: recompute the tokens it had, then go on where it was
                  if (slot.state == SLOT_STATE_PREEMPTED) {
                      if (!slot_sched.can_resume(get_slot_infos(), slot.id, n_slot_release, (int32_t) llama_n_ctx(ctx_tgt))) {
-@@ -5303,6 +5668,12 @@ private:
+@@ -5346,6 +5711,12 @@ private:
  
                          slot.state = SLOT_STATE_PROCESSING_PROMPT;
  
@@ -4082,7 +4081,7 @@ index 0f8cffe5f..068fa689c 100644
                          SLT_TRC(slot, "new prompt, n_ctx_slot = %d, n_keep = %d, task.n_tokens = %d\n",
                                  slot.n_ctx, slot.task->params.n_keep, slot.task->n_tokens());
  
-@@ -5550,6 +5921,10 @@ private:
+@@ -5593,6 +5964,10 @@ private:
                                          // restore the draft's speculative state
                                          common_speculative_set_state(spec.get(), slot.id, cur.data_spec);
  
@@ -4093,7 +4092,7 @@ index 0f8cffe5f..068fa689c 100644
                                          SLT_TRC(slot, "restored context checkpoint (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", n_past = %d, size = %.3f MiB)\n", cur.pos_min, cur.pos_max, cur.n_tokens, reuse.n_past, (float) cur.size() / 1024 / 1024);
                                      }
                                  }
-@@ -5569,6 +5944,7 @@ private:
+@@ -5612,6 +5987,7 @@ private:
                                      const auto & cur = **it;
                                      if (cur.pos_max > pos_next || cur.n_tokens > n_prefix) {
                                          SLT_TRC(slot, "erased invalidated context checkpoint (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", n_swa = %d, pos_next = %d, size = %.3f MiB)\n", cur.pos_min, cur.pos_max, cur.n_tokens, n_swa, pos_next, (float) cur.size() / 1024 / 1024);
@@ -4101,7 +4100,7 @@ index 0f8cffe5f..068fa689c 100644
                                          it = slot.prompt.checkpoints.erase(it);
                                      } else {
                                          ++it;
-@@ -5801,6 +6177,9 @@ private:
+@@ -5844,6 +6220,9 @@ private:
  
                              bool should_break = false;
                              for (int offset : checkpoint_offsets) {
@@ -4111,7 +4110,7 @@ index 0f8cffe5f..068fa689c 100644
                                  const int n_last = std::min(n_batch, offset);
                                  if (slot.task->n_tokens() == slot.prompt.n_tokens() + n_last) {
                                      should_break = true;
-@@ -5854,7 +6233,17 @@ private:
+@@ -5897,7 +6276,17 @@ private:
                          batch_pp_tail = true;
                      }
  
@@ -4130,7 +4129,7 @@ index 0f8cffe5f..068fa689c 100644
  
                      const bool is_user_start = spans.is_user_start(n_tokens_start);
                      const bool is_last_user_message = n_tokens_start == last_user_pos;
-@@ -6866,7 +7255,7 @@ std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
+@@ -6907,7 +7296,7 @@ std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
              // OAI compatible chat path, the session holds the rendered prompt split into template and user input parts
              inputs.push_back(tokenize_chat_prompt(ctx_server.vocab, ctx_server.mctx, chat_session, files, params.chat_input_special, ctx_server.init_opt));
          } else if (res_type != TASK_RESPONSE_TYPE_NONE && ctx_server.mctx != nullptr) {

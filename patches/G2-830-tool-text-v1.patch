@@ -1,8 +1,8 @@
 diff --git a/common/renamed-env.cpp b/common/renamed-env.cpp
-index 0342a8b92..caf3bdd56 100644
+index d22d25ec2..8dc9c3006 100644
 --- a/common/renamed-env.cpp
 +++ b/common/renamed-env.cpp
-@@ -112,6 +112,8 @@ void common_warn_renamed_env() {
+@@ -111,6 +111,8 @@ void common_warn_renamed_env() {
          { "LLAMA_RS_MOVED_OUT_ROLLBACK", "FRANK_RS_MOVED_OUT_ROLLBACK" },
          { "LLAMA_SERVER_CACHE_HUGEPAGE", "FRANK_SERVER_CACHE_HUGEPAGE" },
          { "LLAMA_SERVER_SPEC_CKPT_DEVICE", "FRANK_SERVER_SPEC_CKPT_DEVICE" },
@@ -12,10 +12,10 @@ index 0342a8b92..caf3bdd56 100644
      for (const auto & r : renamed) {
          if (getenv(r.old_name) == nullptr) {
 diff --git a/tools/server/server-common.cpp b/tools/server/server-common.cpp
-index f39daaf44..c7492d950 100644
+index cf98d6db2..853ef426e 100644
 --- a/tools/server/server-common.cpp
 +++ b/tools/server/server-common.cpp
-@@ -1536,6 +1536,302 @@ server_tokens tokenize_oai_content_array(const llama_vocab * vocab, mtmd_context
+@@ -1538,6 +1538,302 @@ server_tokens tokenize_oai_content_array(const llama_vocab * vocab, mtmd_context
      return process_mtmd_prompt(mctx, prompt, files, init_opt);
  }
  
@@ -318,7 +318,7 @@ index f39daaf44..c7492d950 100644
  // used by /chat/completions endpoint
  json oaicompat_chat_params_parse(
      const llama_vocab * vocab,
-@@ -1736,13 +2032,68 @@ json oaicompat_chat_params_parse(
+@@ -1739,13 +2035,68 @@ json oaicompat_chat_params_parse(
  
      inputs.force_pure_content = opt.force_pure_content;
  
@@ -389,16 +389,17 @@ index f39daaf44..c7492d950 100644
      // Reasoning budget: pass parameters through to sampling layer
      {
 diff --git a/tools/server/server-common.h b/tools/server/server-common.h
-index 55988106b..83183db5e 100644
+index e8676a2e7..fd723c043 100644
 --- a/tools/server/server-common.h
 +++ b/tools/server/server-common.h
-@@ -398,9 +398,17 @@ struct server_chat_params {
+@@ -398,10 +398,18 @@ struct server_chat_params {
      std::string media_path;
      bool media_allow_private_urls = false;
      bool force_pure_content = false;
 +    std::vector<std::string> tool_text_protected; // server_tool_text_protected(), longest first
 +    std::vector<std::string> tool_text_control;   // the CONTROL / UNKNOWN ones, for assistant text (empty with --special)
      std::string json_schema;                      // server : the --json-schema the output-format grammar was built from
+     bool prompt_hints = true;
  };
  
 +// The special-token texts that a tool result or a tool call's arguments must not turn into tokens: every CONTROL and
@@ -411,16 +412,17 @@ index 55988106b..83183db5e 100644
  json oaicompat_completion_params_parse(const json & body);
  
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 3078df64c..0fa07ec29 100644
+index 0163346cc..6c807f3fd 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -2444,9 +2444,22 @@ private:
+@@ -2450,10 +2450,23 @@ private:
                  /* media_path            */ params_base.media_path,
                  /* media_allow_private   */ params_base.media_allow_private_urls,
                  /* force_pure_content    */ params_base.force_pure_content_parser,
 +                /* tool_text_protected   */ {},
 +                /* tool_text_control     */ {},
-                 /* json_schema           */ params_base.sampling.json_schema
+                 /* json_schema           */ params_base.sampling.json_schema,
+                 /* prompt_hints          */ params_base.prompt_hints,
              };
  
 +            // the special-token strings kept as text in tool results and tool-call arguments, and the control-token
@@ -437,7 +439,7 @@ index 3078df64c..0fa07ec29 100644
              {
                  auto caps = common_chat_templates_get_caps(chat_params.tmpls.get());
                  auto it = params_base.default_template_kwargs.find("preserve_reasoning");
-@@ -7257,11 +7270,15 @@ std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
+@@ -7298,11 +7311,15 @@ std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
          // process prompt
          std::vector<server_tokens> inputs;
  
@@ -455,7 +457,7 @@ index 3078df64c..0fa07ec29 100644
              inputs.push_back(process_mtmd_prompt(ctx_server.mctx, prompt.get<std::string>(), files, ctx_server.init_opt));
          } else {
              // Everything else, including multimodal completions.
-@@ -8337,7 +8354,20 @@ void server_routes::init_routes() {
+@@ -8379,7 +8396,20 @@ void server_routes::init_routes() {
              meta->chat_params,
              files,
              session);

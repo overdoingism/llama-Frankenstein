@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
-index 430707355..73fc9400a 100644
+index 95a67b413..c98db1936 100644
 --- a/ggml/src/ggml-cuda/fusion.cu
 +++ b/ggml/src/ggml-cuda/fusion.cu
-@@ -2791,7 +2791,12 @@ static int ggml_cuda_convert_chain_end(const ggml_cgraph * cgraph, int j) {
+@@ -2968,7 +2968,12 @@ static int ggml_cuda_convert_chain_end(const ggml_cgraph * cgraph, int j) {
  void ggml_cuda_convert_add_scratch(ggml_cgraph * cgraph, ggml_backend_graph_optimize_params * params) {
      static const bool enabled = [] {
          const char * env = getenv("GGML_CUDA_CONVERT_SCRATCH");

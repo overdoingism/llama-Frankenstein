@@ -1,5 +1,5 @@
 diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
-index d0d339fac..430707355 100644
+index 303562c97..95a67b413 100644
 --- a/ggml/src/ggml-cuda/fusion.cu
 +++ b/ggml/src/ggml-cuda/fusion.cu
 @@ -903,7 +903,10 @@ bool ggml_cuda_check_fusion_memory_ranges(const ggml_cgraph * cgraph,

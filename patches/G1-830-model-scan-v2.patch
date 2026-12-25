@@ -11,7 +11,7 @@ index 0607af810..dd1f53319 100644
  if (LLAMA_LLGUIDANCE)
      include(ExternalProject)
 diff --git a/common/arg.cpp b/common/arg.cpp
-index eaa626f68..b1123b951 100644
+index 6d95e5b4b..e3102eb16 100644
 --- a/common/arg.cpp
 +++ b/common/arg.cpp
 @@ -16,6 +16,7 @@
@@ -22,7 +22,7 @@ index eaa626f68..b1123b951 100644
  #include <cinttypes>
  #include <climits>
  #include <cmath>
-@@ -3019,6 +3020,45 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+@@ -3068,6 +3069,45 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
              params.fit_params_min_ctx = value;
          }
      ).set_env("LLAMA_ARG_FIT_CTX"));
@@ -69,7 +69,7 @@ index eaa626f68..b1123b951 100644
          {"--check-tensors"},
          string_format("check model tensor data for invalid values (default: %s)", params.check_tensors ? "true" : "false"),
 diff --git a/common/chat.cpp b/common/chat.cpp
-index 6420652ef..7cdba27f9 100644
+index d0054df4f..10775b3e7 100644
 --- a/common/chat.cpp
 +++ b/common/chat.cpp
 @@ -17,7 +17,12 @@
@@ -93,7 +93,7 @@ index 6420652ef..7cdba27f9 100644
  #include <sstream>
  #include <stdexcept>
  #include <string>
-@@ -773,7 +779,7 @@ bool common_chat_verify_template(const std::string & tmpl, bool use_jinja) {
+@@ -789,7 +795,7 @@ bool common_chat_verify_template(const std::string & tmpl, bool use_jinja) {
              msg.role    = "user";
              msg.content = "test";
  
@@ -102,7 +102,7 @@ index 6420652ef..7cdba27f9 100644
  
              common_chat_templates_inputs inputs;
              inputs.messages = { msg };
-@@ -1012,10 +1018,734 @@ std::string common_chat_templates_source(const struct common_chat_templates * tm
+@@ -1057,10 +1063,734 @@ std::string common_chat_templates_source(const struct common_chat_templates * tm
      return tmpls->template_default->source();
  }
  
@@ -838,7 +838,7 @@ index 6420652ef..7cdba27f9 100644
      std::string default_template_src;
      std::string template_tool_use_src;
  
-@@ -1129,9 +1859,157 @@ common_chat_templates_ptr common_chat_templates_init(const struct llama_model *
+@@ -1174,9 +1904,157 @@ common_chat_templates_ptr common_chat_templates_init(const struct llama_model *
              }
          }
      }
@@ -997,18 +997,18 @@ index 6420652ef..7cdba27f9 100644
      switch (format) {
          case COMMON_CHAT_FORMAT_CONTENT_ONLY:
 diff --git a/common/chat.h b/common/chat.h
-index e4e4aaf54..35c152ba2 100644
+index 159c828d2..c415f9292 100644
 --- a/common/chat.h
 +++ b/common/chat.h
-@@ -13,6 +13,7 @@
- #include <chrono>
+@@ -14,6 +14,7 @@
  #include <functional>
  #include <map>
+ #include <memory>
 +#include <stdexcept>
  #include <string>
  #include <vector>
  
-@@ -397,10 +398,63 @@ struct common_chat_templates_deleter {
+@@ -412,10 +413,63 @@ struct common_chat_templates_deleter {
  
  typedef std::unique_ptr<struct common_chat_templates, common_chat_templates_deleter> common_chat_templates_ptr;
  
@@ -1074,10 +1074,10 @@ index e4e4aaf54..35c152ba2 100644
  // override special tokens for testing
  void        common_chat_templates_set_specials(struct common_chat_templates * tmpls, common_peg_tokens specials);
 diff --git a/common/common.cpp b/common/common.cpp
-index a84b9d190..0dd206381 100644
+index d9a0ddae5..e915dd934 100644
 --- a/common/common.cpp
 +++ b/common/common.cpp
-@@ -2426,6 +2426,7 @@ struct llama_model_params common_model_params_to_llama(common_params & params) {
+@@ -2482,6 +2482,7 @@ struct llama_model_params common_model_params_to_llama(common_params & params) {
      mparams.lazy_mode = params.lazy_mode;
      mparams.tensor_split    = params.tensor_split;
      mparams.check_tensors   = params.check_tensors;
@@ -1086,7 +1086,7 @@ index a84b9d190..0dd206381 100644
      mparams.no_host         = params.no_host;
  
 diff --git a/common/common.h b/common/common.h
-index 0add84e3c..f7b8ff17d 100644
+index 5585a19ab..462fc650b 100644
 --- a/common/common.h
 +++ b/common/common.h
 @@ -692,6 +692,11 @@ struct common_params {
@@ -1558,7 +1558,7 @@ index 5fb2d22c8..512c2607d 100644
      if (ctx == nullptr) {
          return;
 diff --git a/include/llama.h b/include/llama.h
-index 43173ce09..9487e054d 100644
+index 44aeae313..72e4aa9fd 100644
 --- a/include/llama.h
 +++ b/include/llama.h
 @@ -368,6 +368,8 @@ extern "C" {
@@ -1680,10 +1680,10 @@ index 7e9e70ab8..14912704e 100644
          bool load_mtp,
          const llama_model_kv_override * param_overrides_p,
 diff --git a/src/llama-model.cpp b/src/llama-model.cpp
-index 14ddbed3c..0514269af 100644
+index 365a72018..dd0a2626f 100644
 --- a/src/llama-model.cpp
 +++ b/src/llama-model.cpp
-@@ -3342,6 +3342,7 @@ llama_model_params llama_model_default_params() {
+@@ -3363,6 +3363,7 @@ llama_model_params llama_model_default_params() {
          /*.no_host                     =*/ false,
          /*.no_alloc                    =*/ false,
          /*.load_mtp                    =*/ false,
@@ -1692,10 +1692,10 @@ index 14ddbed3c..0514269af 100644
  
      return result;
 diff --git a/src/llama-quant.cpp b/src/llama-quant.cpp
-index d154a7662..c73aa6d5c 100644
+index 49a86facb..9fd819b05 100644
 --- a/src/llama-quant.cpp
 +++ b/src/llama-quant.cpp
-@@ -3413,7 +3413,7 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
+@@ -3417,7 +3417,7 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
      const llama_model_kv_override * kv_overrides = params->kv_overrides;
      std::vector<std::string> splits = {};
      llama_model_loader ml(/*metadata*/ nullptr, /*set_tensor_data*/ nullptr, /*set_tensor_data_ud*/ nullptr,
@@ -2680,7 +2680,7 @@ index 52c694553..a597df118 100644
  
  MTMD_API const char * mtmd_default_marker(void);
 diff --git a/tools/server/README.md b/tools/server/README.md
-index adc488a7a..9057b7f8d 100644
+index 8d6cf53b3..da33bcb60 100644
 --- a/tools/server/README.md
 +++ b/tools/server/README.md
 @@ -90,6 +90,9 @@ For the full list of features, please refer to [server's changelog](https://gith
@@ -2694,10 +2694,10 @@ index adc488a7a..9057b7f8d 100644
  | `--override-kv KEY=TYPE:VALUE,...` | advanced option to override model metadata by key. to specify multiple overrides, either use comma-separated values.<br/>types: int, float, bool, str. example: --override-kv tokenizer.ggml.add_bos_token=bool:false,tokenizer.ggml.add_eos_token=bool:false |
  | `--op-offload, --no-op-offload` | whether to offload host tensor operations to device (default: true) |
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 068fa689c..3078df64c 100644
+index 78f3ce4d0..0163346cc 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -1818,6 +1818,7 @@ private:
+@@ -1824,6 +1824,7 @@ private:
              mparams.image_min_tokens = params_base.image_min_tokens;
              mparams.image_max_tokens = params_base.image_max_tokens;
              mparams.batch_max_tokens = params_base.mtmd_batch_max_tokens;
@@ -2705,7 +2705,7 @@ index 068fa689c..3078df64c 100644
              mparams.media_marker     = media_marker.c_str();
              // progress callback
              mparams.progress_callback           = load_progress_callback;
-@@ -2395,7 +2396,7 @@ private:
+@@ -2401,7 +2402,7 @@ private:
              bool enable_thinking = false;
  
              try {
@@ -2714,7 +2714,7 @@ index 068fa689c..3078df64c 100644
  
                  SRV_TRC("%s: chat template, example_format: '%s'\n", __func__,
                      common_chat_format_example(chat_templates.get(), params_base.use_jinja, params_base.default_template_kwargs).c_str());
-@@ -2406,8 +2407,13 @@ private:
+@@ -2412,8 +2413,13 @@ private:
                  const bool template_supports_thinking = params_base.use_jinja && common_chat_templates_support_enable_thinking(chat_templates.get());
                  enable_thinking = params_base.enable_reasoning != 0 && template_supports_thinking;
                  SRV_TRC("%s: chat template, thinking = %d\n", __func__, enable_thinking);

@@ -45,7 +45,6 @@ and their KLD: [STRUCTURE.md](STRUCTURE.md#lossy-parts).
 | `FRANK_GDN_OWN`<br>(default on) | `1`, `0` | Chunked Gated DeltaNet prefill (RDNA4, 128-dim heads) on this repo's own WMMA kernel; values differ within the floor.  `0`: the batches it would take run on the sequential kernel (exact, slower).  With `FRANK_OWN_GDN=0` or `FRANK_ALL=0` official llama.cpp's sequential kernel takes every batch. |
 | `FRANK_TQ`<br>(default on) | `1`, `0` | TQ1_0 / TQ2_0 (ternary) weights on the GPU: their matmuls (bit-identical to the CPU backend's x86 AVX2 path) and row lookups.  `0`: the weights stay in host memory and the CPU runs them. |
 | `FRANK_TQ_FUSE`<br>(default on) | `1`, `0` | One-token TQ1_0 / TQ2_0 graphs: gate + up + SwiGLU as one launch, a matmul with its residual ADD as one launch, two or three matmuls of one input as one launch (the V / K projections move next to the Q projection so they can join).  The same output. |
-| `FRANK_GLU_INPLACE`<br>(default on) | `1`, `0` | A GLU may take its gate's memory when nothing else reads the gate, so an FFN's gate, up and GLU output are not all live at once (about 150 MiB less compute buffer at `-ub 2048` on Qwen3.8-27B).  The same output; `FRANK_ALL=0` leaves it on. |
 
 ### J3 decode / verify
 
@@ -113,7 +112,7 @@ it the three switches do nothing.
 | variable | values | what it does |
 |---|---|---|
 | `FRANK_KQ_BLAS_EXT_FRAG`<br>(default on with one gfx1201 and K1 `fp8`) | `1`, `0` | K1 `fp8`'s GEMMs (and, from FW1 v2, M4's) on frankenstein-wmma's fp8 kernel, the weights (converted at each prefill, as before) and the activations written in its fragment layout, so its main loop reads them without LDS.  The same bits as hipBLASLt where hipBLASLt runs the split the kernel reproduces; at some batch sizes that are not a multiple of its tile (e.g. M=48, N=1601) hipBLASLt picks another solution and the last bits differ.  From FW1 v5 it takes every such GEMM without asking hipBLASLt; where hipBLASLt would split K, the split-K kernel (`frank_v2_gsu.co`) does the same split in one launch (the log names each such shape once; without that kernel those shapes stay on hipBLASLt).  Before v5 it took only the shapes where hipBLASLt itself would run one of the solutions the kernel reproduces, in one piece.  Prefill +2.6 to +2.9 % with `FRANK_KQ_BLAS_EXT_GLU` (UD-Q4_K_XL, 8K / 32K / 110K).  From FW1 v8 `1` also works with several gfx1201 devices (each loads its own copy of the kernels), so a model split over them computes as on one; with more than one device visible the default stays off.  `0`: hipBLASLt for every K1 GEMM. |
-| `FRANK_KQ_BLAS_EXT_GLU`<br>(default on with `FRANK_KQ_BLAS_EXT_FRAG`) | `1`, `0` | A SwiGLU FFN's gate and up matmuls and the GLU as one GEMM (gate and up rows interleaved), whose last step writes the GLU output and the down projection's channel maxima: the same bits as the two GEMMs and the GLU kernel, and one GEMM output less to write and read.  With MXFP4 gate and up (M4, FW1 v2) the channel maxima also give the down projection's batch maximum, so that pass is left out (the same scale).  `0`: off. |
+| `FRANK_KQ_BLAS_EXT_GLU`<br>(default on with `FRANK_KQ_BLAS_EXT_FRAG`) | `1`, `0` | A SwiGLU FFN's (from FW1 v10 also a GeGLU FFN's, `frank_v2_geglu.co`) gate and up matmuls and the GLU as one GEMM (gate and up rows interleaved), whose last step writes the GLU output and the down projection's channel maxima: the same bits as the two GEMMs and the GLU kernel, and one GEMM output less to write and read.  With MXFP4 gate and up (M4, FW1 v2) the channel maxima also give the down projection's batch maximum, so that pass is left out (the same scale).  Gemma 4 12B (GeGLU): prefill time -2 to -4 %.  `0`: off. |
 | `FRANK_BF16_GLU`<br>(default on, one or several gfx1201) | `1`, `0` | From FW1 v9: a SwiGLU FFN whose gate and up weights are BF16 runs as one GEMM (`frank_bf16_glu_f32.co`) that writes the GLU output, instead of two hipBLASLt GEMMs and the GLU kernel.  The same bits; taken where hipBLASLt would run the kernel it is made from (rows of at least 4096 columns, weights of at least 39M elements, 96 to 8192 tokens a batch), otherwise the three run as before.  Mistral-7B in BF16: prefill +4.3 % at 8K.  `0`: off. |
 
 ### C0001, C0002, C0004, C0006, C0007 and C0008 defaults and three checks
@@ -151,15 +150,15 @@ prompt cache in the background (`FRANK_SERVER_CACHE_ASYNC`), and this repo's own
 `FRANK_OWN_GDN`, `FRANK_OWN_FUSE`, [below](#ab-switches-normally-unset)), so official llama.cpp's paths (for the small
 kernels, the ones they stand in for) run there.  What stays on is
 bit-identical: the fused kernels and A/B switches listed below, the checkpoint copies in the background, the state copies
-in bands, the pinned pools, and `FRANK_FAST_TOPK`, `FRANK_TQ`, `FRANK_TQ_FUSE`, `FRANK_GLU_INPLACE`,
+in bands, the pinned pools, and `FRANK_FAST_TOPK`, `FRANK_TQ`, `FRANK_TQ_FUSE`,
 `FRANK_FUSE_GDN_NORM_GATE_SILU`, `FRANK_LAYER_INP_EARLY`, `FRANK_KQ_MASK_DERIVED_REUSE`,
 `FRANK_BACKEND_SAMPLER_RESERVE_ONCE`, `FRANK_SERVER_TOOL_TEXT`, `FRANK_SERVER_SPEC_CKPT_DEVICE`,
 `FRANK_SERVER_CACHE_HUGEPAGE`, `FRANK_FUSE_OFFICIAL`, `FRANK_FA_BAND_SKIP`, `FRANK_RS_MOVED_OUT_ROLLBACK`,
 `FRANK_DFLASH_INGEST_TAIL`.  RB's own defaults (`GGML_CUDA_GRAPH_MAX_TOKENS` and the others in [RB](#rb-the-rdna-boosts-code))
 stay as they are.  `FRANK_FA_Q8R` stays on too, but only acts on a `q8_0r` cache, which the rdna-boosts code alone does
 not have.  With a `q8_0` cache and every group off, the server gives the same text as official llama.cpp with only the
-rdna-boosts code of these patches (three ERP-style conversations, 2026-12-14, and again on 2026-12-21 after the RB parts
-moved into the groups).
+rdna-boosts code of these patches (three ERP-style conversations, 2026-12-14, again on 2026-12-21 after the RB parts
+moved into the groups, and on 2026-12-25 on official llama.cpp `830f776cd`).
 
 ## Tuning (normally unset)
 
@@ -192,7 +191,7 @@ staging warps), `FRANK_KQ_BLAS_SHARE`, `FRANK_KQ_BLAS_DIRECT`, `FRANK_KQ_BLAS_DI
 `FRANK_SERVER_CKPT_ALIGN_NEXT`, `FRANK_KQ_MASK_DERIVED_REUSE` (a hybrid model's graph that reads the derived
 KQ mask is reused as a plain model's is), and the parts of the own KV store and Gated DeltaNet convolution:
 `FRANK_KVW_NORM_ROPE`, `FRANK_KVW_MROPE`, `FRANK_KVW_ROT`, `FRANK_KVW_ROT_WRITE`, `FRANK_KVW_ROPE_SET_ROWS`,
-`FRANK_KVW_PLAIN_V`, `FRANK_KVW_QK_PAIR`, `FRANK_GDN_CONV_FUSION` (the family: no direct convolution and no convolution
+`FRANK_KVW_PLAIN_V`, `FRANK_KVW_QK_PAIR`, `FRANK_KVW_VNORM` (Gemma 4), `FRANK_GDN_CONV_FUSION` (the family: no direct convolution and no convolution
 store), `FRANK_GDN_CONV_VERIFY`, `FRANK_GDN_CONV_REPLAY`, `FRANK_GDN_CONV_SNAP`, `FRANK_GDN_CONV_DECODE`,
 `FRANK_GDN_CONV_NORM`, `FRANK_GDN_CONV_STORE`.  `FRANK_MXFP4_CFG` and `FRANK_MXFP4_SPLITK` are experiments of M4's `fp8`
 mode.  Do not set `FRANK_SLAB_SYNC=0`: it is racy (A/B only).
@@ -207,6 +206,8 @@ their row names.  The last row chooses whether official llama.cpp's fusion match
 | `FRANK_OWN_KVW` (on) | The K / V cache-write fusions: the Q / K RMS norm and RoPE kernels with or without the KV rotation and the K / V cache rows, their graph matching, and the `q8_0` / `q8_0r` cache-row write.  `0`: official llama.cpp's paths (its norm + rope fusions or separate launches, SET_ROWS on its generic kernel). |
 | `FRANK_OWN_GDN` (on) | The Gated DeltaNet prefill dispatch (which kernel takes which batch), the Gated DeltaNet convolution kernels and their matching.  `0`: official llama.cpp's sequential kernel for every batch (exact, slower prefill) and the unfused convolution chain. |
 | `FRANK_OWN_FUSE` (on) | The fused small kernels (an RMS norm or a gated product writing the next matmul's Q8_1 rows, the Gated DeltaNet gate / beta pair, the narrow-row norm) and the per-graph Q8_1 activation cache.  `0`: the kernels they stand in for, with the same bits; the RMS norm with Q8_1 rows and the verify band's gate / beta as unfused ops. |
+| `FRANK_POST_NORM` (on) | Models with post norms (Gemma 2 / 3 / 4): a post norm, the residual ADD (and Gemma 4's layer scalar) and the next norm in one launch, the same bits; at 1-8 tokens with the next matmuls' Q8_1 rows, in prefill with the channel maxima of the K1 matmul behind it.  `0`: separate launches; `2`: on, with one log line per form.  Off with `FRANK_OWN_FUSE=0` too. |
+| `FRANK_GLU_Q8` (on) | At 1-8 tokens a GLU (SwiGLU, GeGLU, ReGLU) whose only reader is a quantized matmul writes that matmul's Q8_1 rows instead of its F32 output, the same bits.  `0`: the GLU, then the conversion by the matmul; `2`: on, with one log line.  Off with `FRANK_OWN_FUSE=0` too. |
 | `FRANK_FUSE_OFFICIAL` (on) | Official llama.cpp's fusion matchers run after this repo's own (where none of ours matched).  `0`: not tried; what they would fuse runs unfused.  Its Gated DeltaNet chain fusions (its #33868 / #34076) never run, so this repo's own Gated DeltaNet fusions keep the graph they match. |
 
 `FRANK_FA_OWN` (on) chooses the flash-attention kernels.  On: this repository's copy of the official kernels with RB's
@@ -239,7 +240,7 @@ changes to the kernels are in the copy.
 | `FRANK_GDN_TAIL=0` | Tests only: the chunked Gated DeltaNet batch keeps no sequential tail (a rollback into such a batch would read a slot nothing wrote). |
 | `FRANK_KVW_DEBUG=1`, `FRANK_GDN_CONV_DEBUG=1` | One line per fused form and shape (KVW), or why a Gated DeltaNet convolution was or was not fused. |
 | `FRANK_FUSE_OFFICIAL_TRACE=1` | One warning per distinct op chain an official matcher took. |
-| `FRANK_GDN_OFFICIAL_FUSE=1` | The A / B arm of official llama.cpp's Gated DeltaNet chain fusions (conv history, conv state, the prologue): their vetoes lifted and official llama.cpp's graph-optimize gathers run.  With `FRANK_OWN_GDN_PARTS=1` (this repo's convolution off) it compares the two; on Qwen3.8-27B (one GPU, DFlash2) this repo's was 2.5-3.5 % faster in prefill and 3 % per decode step, the texts the same. |
+| `FRANK_GDN_OFFICIAL_FUSE=1` | The A / B arm of official llama.cpp's Gated DeltaNet chain fusions (conv history, conv state, the prologue): their vetoes lifted and official llama.cpp's graph-optimize gathers run.  With `FRANK_OWN_GDN_PARTS=1` (this repo's convolution off) it compares the two; on Qwen3.8-27B (one GPU, DFlash2) this repo's was 2.5-3.5 % faster in prefill and 3 % per decode step, the texts the same (again on official llama.cpp `830f776cd`, whose fusions had changed). |
 | `FRANK_FUSE_GDN_NORM_GATE_CENSUS=1`, `FRANK_TQ_CENSUS=1`, `FRANK_SERVER_TOOL_TEXT_CENSUS=1` | Counts: the norm-gate decisions and the TQ paths per GPU context when it is freed; one tool-text line per request. |
 | `FRANK_FAST_TOPK_SELFCHECK=1` (`2`: control arm) | The exact top-k fast path is checked against a full-vocabulary pass and a mismatch is logged; `2` swaps the two best tokens so the check must fire.  `FRANK_FAST_TOPK_CENSUS=1`: per sampler, how many samples took the fast path. |
 | `FRANK_GRID_STALL_PAD_DEBUG=1` | One line per padded or refused launch, naming the site. |
@@ -272,7 +273,7 @@ earlier pull requests) are `FRANK_*` names again, and the server warns when an o
 `_CENSUS` → `FRANK_FUSE_GDN_NORM_GATE_SILU` / `_CENSUS`, `GGML_CUDA_TQ`, `_TQ_CENSUS`, `_TQ_FUSE` → `FRANK_TQ`,
 `FRANK_TQ_CENSUS`, `FRANK_TQ_FUSE`, `GGML_HIP_FA_BAND_H128_MIN_WORK`, `GGML_HIP_FA_BAND_WMMA_H128` →
 `FRANK_FA_BAND_H128_MIN_WORK`, `FRANK_FA_BAND_WMMA_H128`, `GGML_CUDA_FA_BAND_SKIP` → `FRANK_FA_BAND_SKIP`,
-`GGML_GLU_INPLACE` → `FRANK_GLU_INPLACE`, `GGML_LF_FAST_TOPK`, `_CENSUS`, `_SELFCHECK` → `FRANK_FAST_TOPK`,
+`GGML_LF_FAST_TOPK`, `_CENSUS`, `_SELFCHECK` → `FRANK_FAST_TOPK`,
 `FRANK_FAST_TOPK_CENSUS`, `FRANK_FAST_TOPK_SELFCHECK`, `LLAMA_BACKEND_SAMPLER_RESERVE_ONCE`,
 `LLAMA_KQ_MASK_DERIVED_REUSE`, `LLAMA_LAYER_INP_EARLY`, `LLAMA_DFLASH_INGEST_TAIL`, `LLAMA_RS_MOVED_OUT_ROLLBACK` →
 `FRANK_` and the same, `LLAMA_SERVER_CACHE_HUGEPAGE`, `LLAMA_SERVER_SPEC_CKPT_DEVICE`, `LLAMA_SERVER_TOOL_TEXT`,
@@ -286,6 +287,9 @@ Also no longer read, each with a warning when set: `FRANK_PP_TAIL_N`, `_N_MIN_CT
 
 On 2026-12-20, with the parts they switched back to official llama.cpp, `LLAMA_SERVER_PREFILL_DUTY` (C0003's default, the
 prefill duty) and `LLAMA_MTP_DEV_ROWS` are no longer read; the server warns when one is set.
+
+With the base `830f776cd` (J2 v24.1) `FRANK_GLU_INPLACE` (`GGML_GLU_INPLACE` before 2026-12-14) is gone: official llama.cpp computes a GLU in
+place itself (#34944), and has no switch for it.
 
 ## RB the rdna-boosts code
 

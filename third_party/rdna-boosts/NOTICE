@@ -3,7 +3,7 @@ RB: code from rdna-boosts in this patch set
 The J and G patches carry code copied or modified from rdna-boosts (https://github.com/stew675/llama-cpp-rdna-boosts):
 rdna-boosts r453 (tag v18-8e821c729-r453) for dense models, with the issue #418 amendment of rdna-boosts r457 (tag
 v18-8e821c729-r457) and the IQ3_S path of the k-split matvec from rdna-boosts r583 (tag v20-6a72ead81-r583, issue
-#596, in J3), carried onto official llama.cpp 6a72ead81.  It was one patch (RB) until it was split into the
+#596, in J3), carried onto official llama.cpp 830f776cd.  It was one patch (RB) until it was split into the
 groups: each part is now in the patch of the group it belongs to.
 
 That code is under the MIT License, Copyright (c) 2026 stew675 and the rdna-boosts contributors.  LICENSE in this

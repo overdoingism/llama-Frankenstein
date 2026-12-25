@@ -17,12 +17,13 @@ permissions:
   attestations: write
 
 env:
-  LLAMA_COMMIT: 6a72ead8115d17ffe8d37bd32d49cd1135548f96   # official llama.cpp, the base of the patches (BUILD.md)
-  PKG_TAG: llama.cpp-6a72ead81
-  FW_COMMIT: 14a923fd7efe68acbed1cc40eaf98321593c97f7   # frankenstein-wmma: FW1's code objects
+  LLAMA_COMMIT: 830f776cda5508e407b4fe307090337060b7b63e   # official llama.cpp, the base of the patches (BUILD.md)
+  PKG_TAG: llama.cpp-830f776cd
+  FW_COMMIT: 11955d3c8450fac9c92a48087e6a6f1b58b62d5a   # frankenstein-wmma: FW1's code objects
   # made on Linux with ROCm 10.2.0's clang (BUILD.md); not tested with the Windows SDK's
   FW_SHA256_V2: ff5c25c01f132ca6a61babb8aa9d870100c781b1fe29d03b3c79527d80373d06
   FW_SHA256_V2_GLU: 71215faca036c5360b1e337572185aacf369e3f496f778cf4469c706c7cf8ff1
+  FW_SHA256_V2_GEGLU: aba4f07e08f094222d360784d595a232da628ca72d16c0ab789a3de17e13da07
   FW_SHA256_V2_GSU: 36624334f118b86c63aae4a798df082b3b957c6b882959e9c9ec1dcd464c8216
   FW_SHA256_BF16: 800328534e24e10251e89bec63524be450af9e5dc07fc782d7f0244c7531df40
   ROCM_URL: https://stable.repo.amd.com/rocm/core/tarball/therock-dist-windows-gfx120X-all-10.2.0.tar.gz
@@ -52,11 +53,11 @@ jobs:
           git -C llama.cpp checkout --quiet --detach "$LLAMA_COMMIT"
           cd llama.cpp
           # J1-J7, FW1, the C patches, G1-G6 (the rdna-boosts code the groups build on is inside them)
-          for f in J1-6a7-attention-v22 J2-6a7-prefill-v24 J3-6a7-decode-v24 J4-6a7-sampling-v4 \
-                   J5-6a7-speculative-v8 J6-6a7-step-v21 J7-6a7-state-v8 FW1-6a7-wmma-v9 C0001-6a7-hsa-userptr-v1 \
-                   C0002-6a7-compute-margin-v1 C0004-6a7-empty-continue-v1 C0006-6a7-fusion-leaf-v1 \
-                   C0007-6a7-convert-scratch-v1 C0008-6a7-fusion-overlap-v1 G1-6a7-model-scan-v2 G2-6a7-tool-text-v1 \
-                   G3-6a7-windows-wddm-v2 G4-6a7-multi-gpu-v1 G5-6a7-server-scheduling-v1 G6-6a7-kv-window-v2; do
+          for f in J1-830-attention-v23 J2-830-prefill-v24.1 J3-830-decode-v26 J4-830-sampling-v4 \
+                   J5-830-speculative-v8 J6-830-step-v24 J7-830-state-v8.1 FW1-830-wmma-v10 C0001-830-hsa-userptr-v1 \
+                   C0002-830-compute-margin-v1 C0004-830-empty-continue-v1 C0006-830-fusion-leaf-v1 \
+                   C0007-830-convert-scratch-v1 C0008-830-fusion-overlap-v1 G1-830-model-scan-v2 G2-830-tool-text-v1 \
+                   G3-830-windows-wddm-v2 G4-830-multi-gpu-v1.1 G5-830-server-scheduling-v1 G6-830-kv-window-v2.1; do
             echo "applying $f.patch"
             git apply --check "../overdoing/patches/$f.patch"
             git apply "../overdoing/patches/$f.patch"
@@ -87,7 +88,7 @@ jobs:
           git -C fwmma checkout --quiet $env:FW_COMMIT
           $cl = Join-Path $env:ROCM_ROOT "lib\llvm\bin\clang.exe"
           New-Item -ItemType Directory -Force fwmma\build | Out-Null
-          foreach ($k in @(@{ n = "frank_v2"; a = @("--frag") }, @{ n = "frank_v2_glu"; a = @("--frag", "--glu") })) {
+          foreach ($k in @(@{ n = "frank_v2"; a = @("--frag") }, @{ n = "frank_v2_glu"; a = @("--frag", "--glu") }, @{ n = "frank_v2_geglu"; a = @("--frag", "--glu", "--gelu") })) {
               python fwmma\tools\mkv1.py fwmma\kernels\ref626\frank626.s "fwmma\build\$($k.n).s" @($k.a)
               if ($LASTEXITCODE -ne 0) { throw "mkv1.py $($k.n)" }
               & $cl -x assembler -target amdgcn-amd-amdhsa -mcode-object-version=4 -mcpu=gfx1201 -c -o "fwmma\build\$($k.n).o" "fwmma\build\$($k.n).s"
@@ -104,7 +105,7 @@ jobs:
           & $cl -x assembler -target amdgcn-amd-amdhsa -mcode-object-version=4 -mcpu=gfx1201 -c -o fwmma\build\frank_bf16_glu_f32.o fwmma\build\frank_bf16_glu_f32.s
           & $cl -target amdgcn-amd-amdhsa -mcpu=gfx1201 -fno-rtlib-add-rpath -o fwmma\build\frank_bf16_glu_f32.co fwmma\build\frank_bf16_glu_f32.o
           if ($LASTEXITCODE -ne 0) { throw "clang frank_bf16_glu_f32" }
-          foreach ($c in @(@("frank_v2", $env:FW_SHA256_V2), @("frank_v2_glu", $env:FW_SHA256_V2_GLU), @("frank_v2_gsu", $env:FW_SHA256_V2_GSU), @("frank_bf16_glu_f32", $env:FW_SHA256_BF16))) {
+          foreach ($c in @(@("frank_v2", $env:FW_SHA256_V2), @("frank_v2_glu", $env:FW_SHA256_V2_GLU), @("frank_v2_geglu", $env:FW_SHA256_V2_GEGLU), @("frank_v2_gsu", $env:FW_SHA256_V2_GSU), @("frank_bf16_glu_f32", $env:FW_SHA256_BF16))) {
               $h = (Get-FileHash "fwmma\build\$($c[0]).co" -Algorithm SHA256).Hash.ToLower()
               if ($h -ne $c[1]) { throw "$($c[0]).co SHA-256 $h, expected $($c[1])" }
           }

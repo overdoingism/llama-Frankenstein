@@ -3,8 +3,8 @@
 ; The kernels' source: Code copied or modified from llama.cpp (https://github.com/ggml-org/llama.cpp), MIT License, Copyright (c) 2023-2026 The ggml
 ; authors, and from rdna-boosts r453 (https://github.com/stew675/llama-cpp-rdna-boosts), MIT License, Copyright (c) 2026 stew675 and the rdna-boosts
 ; contributors.
-; sources: mmq.cuh mmq-load-tiles.cuh mmq-vec-dot.cuh mmq-config.cuh mmq-config-rdna4.cuh mma.cuh vecdotq.cuh
-; source-sha256: 0c3ee36775e5d5ce93d4dbfea34314fcddc1e6d95fd10455cd235b580ec4ce84
+; sources: mmq.cuh mmq-load-tiles.cuh mmq-vec-dot.cuh mmq-config.cuh mmq-config-rdna4.cuh mma.cuh quantize-unpack.cuh
+; source-sha256: 945c1c85f9a29ac3d40b08c04f23157825368d98f908be5f86191d16907eabf1
 	.amdgcn_target "amdgcn-amd-amdhsa--gfx1201"
 	.amdhsa_code_object_version 6
 	.section	.text.mul_mat_q_iq3_s_16_1,"axG",@progbits,mul_mat_q_iq3_s_16_1,comdat

@@ -3,6 +3,59 @@
 Every update of this repository, newest first.  The short table is in the [README](README.md#history).  Written with
 Claude (AI).
 
+## 2026-12-26: Official llama.cpp 830f776cd; J1 v23, J3 v26, J6 v24, FW1 v10
+
+Version `2026122600`.  Twenty patch files, all with new names: J1 v23, J2 v24.1, J3 v26, J4 v4, J5 v8, J6 v24, J7 v8.1, FW1 v10, the six C patches v1, G1 v2, G2 v1, G3 v2,
+G4 v1.1, G5 v1, G6 v2.1 (a decimal: adapted to the new base).  frankenstein-wmma is pinned at `11955d3` and gives a fifth code object, `frank_v2_geglu.co`;
+the other four are the same.  The assembly kernels are the same machine code.  The tree checks in [BUILD.md](BUILD.md#checkpoints) are new.
+
+- **The base** follows official llama.cpp from `6a72ead81` to `830f776cd` (2026-12-24, 147 commits).  Where official llama.cpp and these patches do the same:
+  - a GLU computed in its gate's memory (#34944) is official llama.cpp's now, and J2's own with its switch `FRANK_GLU_INPLACE` is gone.  Measured against
+    each other: the same GLUs in place, the same compute buffer (142.8 MiB less than without, with the README's command), the same output, speed within 0.4 %;
+  - its Gated DeltaNet fusions, one of which now also takes prompt batches (#34386), were measured against ours again: 3.0-3.3 % more time per decode step and
+    2.4-3.1 % slower prefill, so ours stay.
+- **Faster in the base**: FP8 (E4M3) weights take 7-32 % less time in matmuls of 1-8 tokens; NVFP4 weights between 8 % less and 2 % more, less in most sizes (#33149, #35594;
+  single matmuls).
+- **J2 v24.1: Q5_K weights at 9-16 tokens** keep the load of their scales that official llama.cpp had before #35431.  On RDNA4 the new one takes 8.7 % more time
+  for that kernel: 1.0 % of a batch where two slots verify drafts together with a UD-Q4_K_XL model, which has some Q5_K weights.  The same output.
+- **J2 v24.1, a fix**: the fusion of beta's sigmoid into the Gated DeltaNet kernel leaves BF16 q / k / v to official llama.cpp; it stopped the program there.  No model
+  makes such activations yet, official llama.cpp's new tests (#34787) do.
+- Also from the base: `--kv-offload-dir` (KV of sparse-attention layers in files) next to G6's `--kv-window`; hints about tools in the prompt when a request
+  limits them (`--prompt-hints`, on by default); the user configuration moves from `~/.config/llama.cpp` to `~/.config/llama` at the first start.
+- Checked on two R9700s against the version on `6a72ead81`: the logits and the KV state of batches of 1-16 tokens and prefills are the same bit for bit (Qwen3.8-27B
+  UD-Q4_K_XL and UD-Q5_K_M with `q8_0r`, Gemma 4 12B with `f16` and `q8_0`), and so are the texts of the 22-request smoke, the standard benchmark and 48K-token Chinese and
+  English prompts; time per batch of 1-12 tokens within 0.25 %, prefill within 0.8 %.  All switches off gives the text of the rdna-boosts code alone;
+  4-slot reliability, several sequences and two overlapping requests as before.  Official llama.cpp's `test-llama-archs` (606 tests) and `test-server-component`
+  pass, `test-backend-ops` (29,204) shows only the known failures.
+
+What is new in the groups, measured on the `6a72ead81` base:
+
+- **J1 v23: Gemma 4's V norm** runs with the kernel behind it instead of as a launch of its own: in the Q / K pair with an `f16` / `f32` cache, with the
+  V rotation in a quantized cache (`FRANK_KVW_VNORM`, on).  J6 moves that norm to between the Q and the K chain, where the pair takes it.
+- **J1 v23: the Q / K pair** now also forms for models whose Q has a norm of its own (Gemma 3 / 4, Qwen3 dense) with an `f16` / `f32` cache; the roped Q lies
+  over its own projection there, which the match had refused.
+- **J3 v26: a post norm with what follows it.**  Models with post norms (Gemma 2 / 3 / 4) ran five small kernels a layer between their matmuls at 1-8 tokens:
+  norm and residual, norm, norm and residual, the layer scalar (Gemma 4), norm.  They are two now, and in prefill the same launch takes the channel maxima
+  of the K1 matmul behind it (`FRANK_POST_NORM`, on; its call is in J6 v24).  Gemma 4 12B, prefill time at 2K / 8K: -1.3 / -1.3 % with an `f16` cache, -1.6 / -1.3 % with `q8_0`.
+- **J3 v26: a GLU straight to Q8_1.**  At 1-8 tokens a GLU that only the down projection reads writes that matmul's Q8_1 rows, by one kernel instead of two, and no F32 output
+  (`FRANK_GLU_Q8`, on; J6 v24 finds the reader).  Qwen3.8-27B with the README's settings and the DFlash2 draft: 0.8 / 0.5 % less time per step after 8K / 32K prompts (mean of two
+  cards, one in each order);
+  batches of 1-8 tokens 0.4-0.7 % less, with Gemma 4 12B 0.4-1.1 %.
+- **FW1 v10: a GeGLU FFN as one GEMM** in prefill, as a SwiGLU FFN already was: gate and up matmuls and the GLU in one launch (`FRANK_KQ_BLAS_EXT_GLU`, on).
+  Every K1 and M4 weight type; Gemma 4 12B UD-Q4_K_XL, prefill time: -3.7 / -2.9 % at 2K / 8K with an `f16` cache, -3.2 / -2.1 % with `q8_0`.
+- Outputs are the same bit for bit: Gemma 4 12B with `f16`, `f32`, `q8_0` and `q8_0r` caches in batches of 1-16 tokens and prefills (J3 v26 and FW1 v10: `f16` and `q8_0`), Qwen3.8-27B
+  with the README's settings; `test-llama-archs` gives the same table.
+- The J1 change and J3's post norms at 1-8 tokens, Gemma 4 12B UD-Q4_K_XL at 4K, one R9700 per cache type; first J1, then J3 on top of it:
+
+  | cache | | step of 1 token | 4 tokens | 6 tokens | prefill 8K |
+  |---|---|---|---|---|---|
+  | `f16` | J1 v23 | -2.2 % | -2.0 % | -1.7 % | 0.0 % |
+  | | J3 v26 | -3.4 % | -3.3 % | -3.1 % | 0.0 % |
+  | `q8_0` | J1 v23 | -0.6 % | -0.6 % | -0.3 % | -0.5 % |
+  | | J3 v26 | -3.5 % | -3.1 % | -2.7 % | -0.2 % |
+
+  Qwen3.8-27B uses none of these but the GLU.
+
 ## 2026-12-24: J1 v22, J3 v24, FW1 v9, G1 v2
 
 Version `2026122422`.  The pinned ROCm is 10.2.0 now, and the kernels its compiler makes slower keep their speed.  Twenty patch files:
