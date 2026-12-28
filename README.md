@@ -1,10 +1,10 @@
-<img src="assets/logo.svg" alt="The Llama-Frankenstein logo: a cute stitched-together monster with llama ears" width="200" align="right">
-
 # Llama-Frankenstein
 
 ## For AMD gfx1201 (RDNA4) + dense models
 
 **Latest: 2026122823**
+
+<img src="assets/logo.svg" alt="The Llama-Frankenstein logo: a cute stitched-together monster with llama ears" width="200" align="right">
 
 Patches for official [llama.cpp](https://github.com/ggml-org/llama.cpp) on the Radeon AI PRO R9700.  They sew techniques from published papers, and
 code from [llama-cpp-rdna-boosts](https://github.com/stew675/llama-cpp-rdna-boosts), onto llama.cpp, a body sewn together from the parts of others:
@@ -75,4 +75,4 @@ only; this is not a recommendation to run these patches, and no binaries are pub
 
 Stamped so far: `0c52fb8fe1d9` (the first commit of this history; the manifest's sha256
 `c00eb793b147159093f46ed436aa7ec03117dc1f4c065460c3b58c6c45ad17fd`), `30d68f40145f`, `d0a804a43920`, `82a8a645fa59`, `56bbfd3dcc6f`
-(version `2026122600`).
+(version `2026122600`), `8c4bc7661486` (version `2026122823`).
