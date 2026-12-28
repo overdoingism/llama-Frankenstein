@@ -6,8 +6,9 @@ ROCm 10.1's and 10.2's compilers turn some of this repository's GPU kernels into
 same source ([ROCm/TheRock#9990](https://github.com/ROCm/TheRock/issues/9990)).  The files in [`asm/`](asm) are ROCm 10.0.0's machine code of those
 kernels, written as assembly text.  An assembler only translates it, so the kernels run at the same speed whatever ROCm builds them.
 
-**They are optional.**  Every kernel here is also in the patches as C++ and is always compiled.  Without a `.s` file its compiled kernel runs: the
-same output, and with ROCm 10.2.0 up to about 24 % more time for that one kernel.
+**They are optional.**  Every kernel here is also in the patches as C++ and is always compiled; without a `.s` file that one runs: the same output, slower
+with ROCm 10.2.0.  They matter for prompts with an `f16` cache (64 to 256-dim heads), `bf16` (64 to 512), `q4_0` (256) or `q8_0` (96), and for IQ3_S weights;
+Qwen3.8-27B with a `q8_0` or `q8_0r` cache does not use them.
 
 | folder | what |
 |---|---|

@@ -1,12 +1,9 @@
 # Switches of RB (the rdna-boosts code)
 
-Written with Claude (AI).  RB is the code of rdna-boosts release r453 that these patches keep and carry as their own,
-inside the J and G patches (MIT,
-Copyright (c) 2026 stew675 and the rdna-boosts contributors; [STRUCTURE.md](STRUCTURE.md#rb-the-rdna-boosts-code)).  Its
-switches keep rdna-boosts' names.  Every variable is read when the program starts, or the first time its code runs,
-unless its row says otherwise.  The defaults are those of this repository's build: our groups change a few of them
-([below](#changed-by-this-repository)), and those rows also give RB's default.  A row without a scope note can act on one
-RDNA4 GPU with a dense model.  This repository's own switches: [SWITCHES.md](SWITCHES.md).
+Written with Claude (AI).  RB is the rdna-boosts code these patches keep, inside the J and G patches (MIT, Copyright (c) 2026 stew675 and the rdna-boosts
+contributors; [STRUCTURE.md](STRUCTURE.md#rb-the-rdna-boosts-code)).  Its switches keep rdna-boosts' names; the defaults are those of this repository's build, and where
+our groups change one ([below](#changed-by-this-repository)) its row also gives RB's.  Read when the program starts, or the first time its code runs, unless a row says
+otherwise.  A row without a scope note can act on one RDNA4 GPU with a dense model.  This repository's own switches: [SWITCHES.md](SWITCHES.md).
 
 ## Reading the values
 
@@ -53,8 +50,7 @@ list says so, and turns the own parts off ([SWITCHES.md](SWITCHES.md#turning-eve
   one band at a time (`FRANK_STATE_ASYNC_BANDS=0` brings back the per-tensor copies for them), and `0` means 1 MiB bands.
   The per-device stage (several GPUs) still uses it as a cap.
 - `GGML_CUDA_WDDM_FREE` (G3): in RB nothing calls the code that reads it; here it acts on Windows (see its row).
-- `GGML_CUDA_ALLREDUCE`: unset or `auto` no longer brings up RCCL next to the copy engine, as rdna-boosts r453 did; RCCL
-  comes up there only when the copy engine cannot be set up ([its row](#multi-gpu)).
+- `GGML_CUDA_ALLREDUCE`: unset or `auto` brings up RCCL only when the copy engine cannot be set up ([its row](#multi-gpu)).
 
 **Replaced by this repository's code** (`FRANK_OWN_GDN`, `FRANK_OWN_KVW`)
 - RB's Gated DeltaNet prefill dispatch (with its fp32 chunked kernel) and convolution matching, and its K / V
@@ -137,7 +133,7 @@ then have no effect.  The K / V types the copy compiles direct-read instances fo
 
 | variable | default | what it does |
 |---|---|---|
-| `GGML_CUDA_DISABLE_MMVQ_DENSE_BAND` | off | Presence-only.  Turns off the dense matvec band: on RDNA4, a quantized matmul of 9-16 columns whose row count is not a multiple of 128 runs the k-split matvec instead of MMQ's non-128-row configuration (about 3x slower per launch).  Also sets the band of the dense pair-MMQ fusion. |
+| `GGML_CUDA_DISABLE_MMVQ_DENSE_BAND` | off | Presence-only.  Turns off the dense matvec band: on RDNA4, a quantized matmul of 9-16 columns whose row count is not a multiple of 128 runs the k-split matvec instead of MMQ's non-128-row configuration.  Also sets the band of the dense pair-MMQ fusion. |
 | `GGML_CUDA_GRID_STALL_PAD` | on (RDNA4) | Works around the gfx1201 grid-size dispatch stall: a launch of a multiple of 256 blocks or 65536 work items gets one empty block more; the arithmetic is unchanged.  `0`: off; another integer: on every HIP GPU.  RB's launches only; this repository's read `FRANK_GRID_STALL_PAD`. |
 | `GGML_CUDA_MMF32` | on (RDNA4) | Skinny F32 x F32 prefill GEMMs (up to 256 output rows, for example F32 `ssm_alpha` / `ssm_beta`) on a split-K kernel with a fixed reduction tree instead of rocBLAS / hipBLASLt: faster, and the same result in every run.  `0`: off. |
 | `GGML_CUDA_MMQ_J_MAX` | none | Caps the MMQ tile width J (from 8, at most 128; smaller values are ignored).  For prefill tuning. |
@@ -158,7 +154,7 @@ then have no effect.  The K / V types the copy compiles direct-read instances fo
 | `GGML_CUDA_DISABLE_NORM_PAIR` | off | A non-zero integer turns off: a second RMS_NORM + SCALE over a view of the same parent with the same parameters (the Gated DeltaNet q / k L2 norm) in the launch of the first.  The same output. |
 | `GGML_CUDA_DISABLE_NORM_Q8_1` | off | A non-zero integer turns off: an RMS norm times weight feeding a quantized matvec within 32 nodes also writes the matvec's Q8_1 input, so the matvec skips its quantize.  The same output. |
 | `GGML_CUDA_DISABLE_NORM_ROWS` | off | A non-zero integer turns off: a narrow-row RMS norm times weight (up to 256 columns, 4096 or more rows: prefill), optionally with a sigmoid gate, at 8 rows per block.  The same output.  Qwen3.x takes only the plain form. |
-| `GGML_CUDA_DISABLE_SSM_CONV_IN` | off | A non-zero integer turns off: the convolution-input CONCAT (states and the `qkv_mixed` matmul output) written by the matvec epilogue, where the direct convolution does not take it.  Decode and small verify batches, RDNA4 only (from version `2026121621` the epilogue is in RDNA4's own matvec kernel only). |
+| `GGML_CUDA_DISABLE_SSM_CONV_IN` | off | A non-zero integer turns off: the convolution-input CONCAT (states and the `qkv_mixed` matmul output) written by the matvec epilogue, where the direct convolution does not take it.  Decode and small verify batches, RDNA4 only. |
 | `GGML_CUDA_FA_COMBINE_Q8` | on | The FA combine step also writes the Q8_1 copy of the attention output that the next quantized matmul needs (made as the quantize kernel makes it), so that matmul skips its quantize.  Only where the combine kernel runs (several parallel blocks, not stream-k); `GGML_CUDA_FA_COMBINE_FWHT` takes precedence. |
 | `GGML_CUDA_FUSE_ADD_RMS_Q8` | on | A residual ADD (up to 8 rows), RMS_NORM and MUL feeding a quantized matvec: one kernel writes the ADD and MUL outputs and the Q8_1 cache.  The same output. |
 | `GGML_CUDA_FUSE_CONT_GATE_Q8_1` | on | CONT of a row-strided view, SIGMOID, MUL, then a quantized matvec (the attention output gate): the gate-to-Q8_1 kernel reads the view itself, so the CONT launches nothing.  The same output.  Official llama.cpp's Qwen3.x graph has no such CONT since #35118 (the sigmoid reads the view), so it does not run there. |
@@ -194,7 +190,7 @@ then have no effect.  The K / V types the copy compiles direct-read instances fo
 | variable | default | what it does |
 |---|---|---|
 | `LLAMA_KV_N_PAD_MIN` | `256` | Raises the floor of the KV-length padding for every batch (the pad is the larger of 256 and this), so fewer captured graphs go stale as the context grows; meant for the tensor split.  Must be a power of two (not rounded).  A coarse pad slows every decode step and changes its values. |
-| `LLAMA_KV_N_PAD_PREFILL` | off (`8192` with several GPUs) | A coarser KV-length pad (a power of two) for prompt ubatches of more than 64 tokens once the padded length passes `_PREFILL_FROM`, so consecutive prompt ubatches reuse one graph; decode keeps its pad.  Off on one GPU (-0.35 % on a dense 27B). |
+| `LLAMA_KV_N_PAD_PREFILL` | off (`8192` with several GPUs) | A coarser KV-length pad (a power of two) for prompt ubatches of more than 64 tokens once the padded length passes `_PREFILL_FROM`, so consecutive prompt ubatches reuse one graph; decode keeps its pad.  Off on one GPU. |
 | `LLAMA_KV_N_PAD_PREFILL_FROM` | `4096` | The KV length from which `LLAMA_KV_N_PAD_PREFILL` applies. |
 | `LLAMA_KV_REGION` | on | The KV region: a growable VMM region that maps memory only for the cells reached, and its windowed form (newest cells in VRAM, older ones in pinned host RAM).  Used only with a KV window (`--kv-window`) or the `--fit` probe, on a GPU with VMM.  Exactly `0`: a plain device buffer. |
 | `LLAMA_KV_REGION_MAP_MAX_MIB` | no cap | Cap (MiB) on how far into the region it may map; a growth past it is refused with an error (the batch is refused) instead of faulting the GPU.  Windowed KV only. |
@@ -258,7 +254,7 @@ official llama.cpp's `GGML_CUDA_ALLREDUCE` selects (its row below).
 | variable | default | what it does |
 |---|---|---|
 | `GGML_CUDA_ALLREDUCE` | `auto` (changed by RB; official llama.cpp: RCCL on Linux) | Official llama.cpp's choice of the `-sm tensor` all-reduce, with RB's values.  Unset or `auto` (Linux): RB's kernel pipeline for small tensors and the copy engine for large ones, without RCCL (rdna-boosts r453 also brought RCCL up next to the copy engine); RCCL is brought up only when the copy engine cannot be set up, then without peer access (`NCCL_P2P_DISABLE`).  `ce`: the same chain.  `hybrid` (the kernel pipeline for small tensors, RCCL for large ones) and `nccl` (RCCL for every tensor, official llama.cpp's Linux default) bring up RCCL in any case.  `internal`: the kernel pipeline for every tensor (the default on Windows).  `q8ce`: **lossy**, the copy-engine chain with an 8-bit wire on the large tensors (q8_0 blocks of Hadamard-rotated values, mean KLD about 0.011).  `none` or `meta`: the tensor-split backend's butterfly; an unknown value warns and takes it too.  Multi-GPU only. |
-| `GGML_CUDA_AR_CE_PEER` | off | A non-zero integer enables peer access between every pair of GPUs for the copy-engine all-reduce.  Off because peer access slows host submission (3 R9700s, 27B: 42.25 → 38.77 t/s) and a staged peer copy is as fast; for xGMI / NVLink-like links.  Multi-GPU only. |
+| `GGML_CUDA_AR_CE_PEER` | off | A non-zero integer enables peer access between every pair of GPUs for the copy-engine all-reduce.  Off because peer access slows host submission and a staged peer copy is as fast; for xGMI / NVLink-like links.  Multi-GPU only. |
 | `GGML_CUDA_AR_CE_SCRATCH_MIB` | no cap | Budget (MiB) for the copy-engine scratch; past it, or when an allocation fails, that path is off for the rest of the run (one warning) and the kernel pipeline takes over.  Multi-GPU only. |
 | `GGML_CUDA_AR_CE_SINGLE` | on | Two GPUs on the bf16 copy-engine wire: one exchange of the whole partials instead of reduce-scatter plus all-gather.  The same output.  Multi-GPU only (2 GPUs). |
 | `GGML_CUDA_AR_P2P` | off | The kernel all-reduce writes into the peer's fine-grained VRAM instead of staging through mapped host memory; host staging (a warning) if setup fails.  Multi-GPU only (2 GPUs). |
@@ -269,17 +265,17 @@ official llama.cpp's `GGML_CUDA_ALLREDUCE` selects (its row below).
 | `GGML_CUDA_AR_SMALL_BYTES` | `65536` | The chunk size (bytes) up to which `GGML_CUDA_AR_SMALL_BLOCKS` applies.  Multi-GPU only. |
 | `GGML_CUDA_AR_SPIN_HARD_MS` | `20000` | Hard cap (ms) on one peer-arrival wait: past it the call is dropped and the next one runs through the tensor-split backend's butterfly to re-sync the GPUs.  `0`: never; checked only while `_SPIN_TIMEOUT_MS` is not `0`.  Multi-GPU only. |
 | `GGML_CUDA_AR_SPIN_TIMEOUT_MS` | `2000` | Soft budget (ms) for a peer-arrival wait: a longer one logs one warning and keeps waiting.  `0`: no check (and no hard cap).  Multi-GPU only. |
-| `GGML_CUDA_SPLICE_GATHER` | on | A compacted strided upload of the tensor split is gathered on the host into a pinned ring slot and sent as one 1-D copy; `0`: a 2-D copy (5-7x slower).  Multi-GPU only. |
+| `GGML_CUDA_SPLICE_GATHER` | on | A compacted strided upload of the tensor split is gathered on the host into a pinned ring slot and sent as one 1-D copy; `0`: a 2-D copy, slower.  Multi-GPU only. |
 | `GGML_META_SEG_ASYNC` | on | Row-aligned ranges of segmented split tensors upload asynchronously (2-D copies per GPU and a tail guard); `0`: the synchronous splice.  Multi-GPU only. |
 | `GGML_META_SEG_DRAIN` | on | Before a synchronous splice of a segmented tensor, waits for a pending async segmented upload into a weights buffer, so a queued tail guard cannot land after the real bytes.  `0`: the older, racy order.  Multi-GPU only. |
 | `GGML_META_SPLIT_COPY` | `1` | A per-split copy of a host weight that reaches the tensor split takes the split of the weight it copies instead of being mirrored, so the whole tensor is not uploaded to every GPU.  `0`: mirrored.  Multi-GPU only, with weights in host memory. |
 | `GGML_META_SS_SCRATCH` | on | The split-state walk's containers use a reused 1 MiB arena per thread; `0` or empty: the heap.  The same states; for A/B only.  Multi-GPU only. |
 | `LLAMA_META_VIEW_SLOT_ROLE` | off | Reproduces an old bug (a target and its drafter sharing one view slot pair) for a test; never a configuration.  Multi-GPU only. |
 | `LLAMA_OUTPUT_PINNED` | on | With the tensor split's output device, the output buffer uses the first GPU's pinned host buffer type, so per-step output reads do not land in pageable memory.  Multi-GPU only. |
-| `LLAMA_STATE_STAGE_MIB` | `64` | A state copy between two tensor-split buffers goes through the pinned stage in bands of up to this many MiB (150x faster than the pageable fallback, which `0` selects).  Multi-GPU only. |
+| `LLAMA_STATE_STAGE_MIB` | `64` | A state copy between two tensor-split buffers goes through the pinned stage in bands of up to this many MiB (`0`: the much slower pageable fallback).  Multi-GPU only. |
 | `LLAMA_STATE_STAGE_PER_DEVICE` | on | Batched state reads and restores use one pinned region per GPU (1-D copies, interleaved on the host) instead of one region with 2-D copies.  The same output.  Multi-GPU only. |
 | `LLAMA_TP_FFN_EVEN` | off | **Lossy.**  `-sm tensor` with even shares: the FFN is split in finer steps so it divides evenly (mean KLD 0.0140 on two GPUs); a gate / up slice that is not a multiple of 128 loses the fused gate / up prefill kernel.  Multi-GPU only. |
-| `NCCL_P2P_DISABLE` | `1` (set by RB when unset) | RCCL's own variable: RB sets it (Linux, `GGML_CUDA_ALLREDUCE` unset or `auto`) so that RCCL, when it is brought up there (only if the copy engine cannot be set up), does not enable peer access, which slows host submission (dense decode 42.2 vs 38.6 t/s).  A value you set wins; `0` keeps RCCL's peer access.  Multi-GPU only. |
+| `NCCL_P2P_DISABLE` | `1` (set by RB when unset) | RCCL's own variable: RB sets it (Linux, `GGML_CUDA_ALLREDUCE` unset or `auto`) so that RCCL, when it is brought up there (only if the copy engine cannot be set up), does not enable peer access, which slows host submission.  A value you set wins; `0` keeps RCCL's peer access.  Multi-GPU only. |
 
 ## Windows
 
@@ -312,8 +308,8 @@ official llama.cpp's `GGML_CUDA_ALLREDUCE` selects (its row below).
 
 | variable | default | what it does |
 |---|---|---|
-| `GGML_CUDA_RMS_NORM_VEC` | off | A non-zero integer switches `rms_norm` to official llama.cpp's float4 grouping of the sums (its #29720), and this repository's fused norm kernels follow it: each gives the same bits as the unfused `rms_norm` in that grouping.  The one fusion that stands down is the RMS norm that also writes K1's channel maxima (K1 then takes them in a pass of its own).  Changes values (only the order of the sums).  Measured on gfx1201 with this repository's defaults, Qwen3.8-27B UD-Q4_K_XL (2026-12-21): prefill and decode within about 2 % of off, faster in some workloads and slower in others; the token KL against an all-f32 reference (teacher-forced: 16 of the 17 divergence points, leaving out one near-tie that flips under any change, and long Chinese and English texts) is 0.67-1.16 times the default's mean, and 1.45 times at the tool-result copying positions, where changing only the prefill split gives 1.40-1.49. |
-| `GGML_HIP_WARP_REDUCE_UPSTREAM` (a compile definition: build with `-DCMAKE_HIP_FLAGS=-DGGML_HIP_WARP_REDUCE_UPSTREAM`) | not defined | Defined, the warp sums of the shared header (`warp_reduce_sum`) take official llama.cpp's order (its DPP / swizzle arm), and so do this repository's hand-written warp sums (MMVQ and its K-split epilogue, mmvk, the int2 output head, the row norms, the Q / K pair and Gated DeltaNet convolution waves); not defined, all of them keep rdna-boosts r453's `__shfl_xor` order. Changes values (only the order of the sums).  Measured as above: speed within about 2 % either way; the token KL is 0.68-1.05 times the default's mean on the divergence points and the long texts, but 3.86 times at the tool-result copying positions (1.53 without the one case where most of it is), so the default stays rdna-boosts' order. |
+| `GGML_CUDA_RMS_NORM_VEC` | off | A non-zero integer switches `rms_norm` to official llama.cpp's float4 grouping of the sums (its #29720), and this repository's fused norm kernels follow it: each gives the same bits as the unfused `rms_norm` in that grouping.  The one fusion that stands down is the RMS norm that also writes K1's channel maxima (K1 then takes them in a pass of its own).  Changes values (only the order of the sums).  On Qwen3.8-27B neither faster nor more exact on the whole. |
+| `GGML_HIP_WARP_REDUCE_UPSTREAM` (a compile definition: build with `-DCMAKE_HIP_FLAGS=-DGGML_HIP_WARP_REDUCE_UPSTREAM`) | not defined | Defined, the warp sums of the shared header (`warp_reduce_sum`) take official llama.cpp's order (its DPP / swizzle arm), and so do this repository's hand-written warp sums (MMVQ and its K-split epilogue, mmvk, the int2 output head, the row norms, the Q / K pair and Gated DeltaNet convolution waves); not defined, all of them keep rdna-boosts r453's `__shfl_xor` order. Changes values (only the order of the sums).  On Qwen3.8-27B not faster, and less exact where a number is copied out of a tool result. |
 | `GGML_FORCE_NO_INTEGRATED` | off | Presence-only.  Treats an integrated GPU (APU) as discrete, which turns off the zero-copy host-buffer handling; no effect on a discrete GPU such as the R9700. |
 
 ## Test programs
