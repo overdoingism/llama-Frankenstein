@@ -1,12 +1,37 @@
 # History
 
 What changed in each update, newest first; the short table is in the [README](README.md#history).  The speed of the current version is in the
-README's [Performance](README.md#performance).  Written with Claude (AI).
+[README](README.md#reproduce-and-performance).  Written with Claude (AI).
 
 Unless an entry says otherwise, an update gives the same output as the one before it, or differs only in the last bits and at near ties.  Recent
 updates were checked with: the logits and the KV state of small batches and prefills, a set of server requests, 4 slots with 16 requests at once,
 official llama.cpp's `test-llama-archs`, `test-server-component` and `test-backend-ops` (only known failures), and all switches off against the
 rdna-boosts code alone.
+
+## 2027-01-01: Official llama.cpp 6ea86e841, Muse-Glimmer, weights of up to 3 bits, 9 to 16 tokens a batch
+
+Version `2027010115`.  Twenty patch files, all with new names: J1 v27.1, J2 v27.1, J3 v33, J4 v4.1, J5 v11, J6 v31, J7 v9.1, FW1 v13, the six C patches v1, G1 v2, G2 v1.1,
+G3 v2, G4 v1.2, G5 v1, G6 v2.1.  The assembly kernels are the same.
+
+**A fix for models with sliding-window layers** (Gemma 4, Muse-Glimmer) with a DFlash2 draft model: since the version of 2026-11-30 their output was wrong in the GPU-resident loop,
+and two requests at once could fail with HTTP 500.  In an older version set `FRANK_STEP_LOOP=0`.  The loop now runs for these models and gives the host path's output (J6).
+
+- **Base**: official llama.cpp `6ea86e841`, 134 commits after `52fa5cbd2`.  The server saves a conversation to the prompt cache before another one takes its slot (#35898), and a speculative
+  step no longer waits for an idle thread (#36248).
+- **Batches of 9 to 16 tokens** (a draft of 8 or more, or two sequences verifying their drafts together) are faster: K-quants, IQ4_NL, IQ4_XS and the types of up to 3 bits have a kernel
+  of this repository, the matmuls that read one input go out as one launch, and the norm, gate or GLU in front writes their quantized input (J3, `FRANK_MMQ_FEW_KQ`, `FRANK_MMQ_FEW_IQ`,
+  `FRANK_MMQ_FEW_FUSE`, `FRANK_PAIR_FEW`).
+- **Drafts of 8 to 15 tokens** (J5, J1): with a DFlash2 draft model that writes blocks of 16, such as Muse-Glimmer's, `--spec-draft-n-max` of 8 or more drafts that many tokens every step
+  and runs in the loop.  Sequences that decode together draft at most 5 each (`FRANK_DFLASH_SHARED_MAX`).
+- **Prefill with weights of up to 3 bits** (Q2_K, Q3_K, IQ1_*, IQ2_*, IQ3_*): converted to fp8 in one step, and the SwiGLU GEMM takes them (J2, FW1, `FRANK_KQ_BLAS_DIRECT_IQ`).
+- **Prefill attention with 16 query heads per KV head** (Muse-Glimmer's global layers) in fp8 with int8 scores from 12288 KV cells on: faster, and closer to exact attention than the f16
+  kernel (J1, `FRANK_FA_FP8_G16`; [lossy parts](STRUCTURE.md#lossy-parts)).  Their verify batches use the decode band (`FRANK_FA_BAND_LOWGQA`).
+- **Sliding-window models** reuse the graphs of batches of more than 8 tokens (J1, `FRANK_KQ_MASK_DERIVED_REUSE`).
+- **One model over several GPUs by layers**: rdna-boosts r705's deferred scheduler wait, off by default (G4, `GGML_SCHED_DEFER_ALLOC_SYNC`).
+- Official llama.cpp's new few-row kernel for RDNA4 (#33411) is held back where it is slower here or would make a result depend on the batch: up to 8 tokens, and Q8_0 weights, which
+  it takes twice as long for (J3, `FRANK_MMQ_FEW_OFFICIAL=1` gives its own choice back).
+- The RDNA4 dense matvecs moved out of official llama.cpp's `mmvq.cu`, whose configuration was rewritten (#36068), into `mmvq-own.cu` (J3).
+- **[Suggested settings per model](REPRODUCE.md#suggested-settings-per-model)**, new.  The README has building, reproducing and the speeds in one section.
 
 ## 2026-12-28: Official llama.cpp 52fa5cbd2, ternary models, coupled drafts, K1's activations as f16
 

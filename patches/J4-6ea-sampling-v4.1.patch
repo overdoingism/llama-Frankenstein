@@ -678,10 +678,10 @@ index 6278ec2d0..80715f06b 100644
          result.push_back(id);
  
 diff --git a/include/llama.h b/include/llama.h
-index b8caa9beb..57754d566 100644
+index 04765cefa..a73013451 100644
 --- a/include/llama.h
 +++ b/include/llama.h
-@@ -1615,6 +1615,26 @@ extern "C" {
+@@ -1616,6 +1616,26 @@ extern "C" {
                                 float   penalty_freq,     // must be finite, 0.0 = disabled
                                 float   penalty_present); // must be finite, 0.0 = disabled
  
@@ -709,10 +709,10 @@ index b8caa9beb..57754d566 100644
      /// processing each breaker scans the entire vocabulary, so the init cost is O(num_breakers x n_vocab)
      #define LLAMA_DRY_MAX_SEQ_BREAKERS 64
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index 5c674fccf..10ea5a1aa 100644
+index 60eb0782c..0d7307845 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -1635,6 +1635,12 @@ void llama_context::sched_reserve() {
+@@ -1679,6 +1679,12 @@ void llama_context::sched_reserve() {
          }
      }
  
@@ -725,7 +725,7 @@ index 5c674fccf..10ea5a1aa 100644
      for (size_t i = 0; i < backend_ptrs.size(); ++i) {
          ggml_backend_t             backend = backend_ptrs[i];
          ggml_backend_buffer_type_t buft    = backend_buft[i];
-@@ -2494,6 +2500,17 @@ bool llama_context::get_causal_attn() const {
+@@ -2538,6 +2544,17 @@ bool llama_context::get_causal_attn() const {
      return cparams.causal_attn;
  }
  
@@ -743,7 +743,7 @@ index 5c674fccf..10ea5a1aa 100644
  bool llama_context::set_sampler(llama_seq_id seq_id, llama_sampler * sampler) {
      if (!sampler && sampling.samplers.count(seq_id) == 0) {
          return true;
-@@ -2527,7 +2544,17 @@ bool llama_context::set_sampler(llama_seq_id seq_id, llama_sampler * sampler) {
+@@ -2571,7 +2588,17 @@ bool llama_context::set_sampler(llama_seq_id seq_id, llama_sampler * sampler) {
  
          sampling.samplers[seq_id] = sampler;
  
@@ -762,7 +762,7 @@ index 5c674fccf..10ea5a1aa 100644
  
          return true;
      }
-@@ -2535,18 +2562,21 @@ bool llama_context::set_sampler(llama_seq_id seq_id, llama_sampler * sampler) {
+@@ -2579,18 +2606,21 @@ bool llama_context::set_sampler(llama_seq_id seq_id, llama_sampler * sampler) {
      if (sampler && !can_offload) {
          LLAMA_LOG_WARN("%s: sampler '%s' for seq_id = %d, cannot be offloaded to the backend\n", __func__, llama_sampler_name(sampler), seq_id);
  
@@ -787,7 +787,7 @@ index 5c674fccf..10ea5a1aa 100644
  
      return true;
  }
-@@ -3405,6 +3435,9 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+@@ -3710,6 +3740,9 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
  
          n_outputs_prev += n_outputs;
          n_tokens_prev  += ubatch.n_tokens;
@@ -798,10 +798,10 @@ index 5c674fccf..10ea5a1aa 100644
  
      if (layer_inp_dev && ev_layer_inp_written) {
 diff --git a/src/llama-context.h b/src/llama-context.h
-index afeeb328b..6e4d2ce59 100644
+index 213a10267..e0b5957b2 100644
 --- a/src/llama-context.h
 +++ b/src/llama-context.h
-@@ -411,6 +411,13 @@ private:
+@@ -415,6 +415,13 @@ private:
          // !samplers.empty() to check if any samplers are active
          std::map<llama_seq_id, llama_sampler *> samplers;
  

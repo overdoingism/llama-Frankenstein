@@ -266,7 +266,7 @@ index 000000000..07cb9def0
 +        slot_next = (slot_next + 1) % (int32_t) slots.size();
 +    }
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index d98e64597..e0eb7acbc 100644
+index 752c289d8..b2a1e015a 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
 @@ -1286,6 +1286,8 @@ private:
@@ -278,7 +278,7 @@ index d98e64597..e0eb7acbc 100644
      std::unique_ptr<server_prompt_cache> prompt_cache;
  
  #include "server-context-own-switches.inc" // LLAMA_SERVER_KV_ADMIT(_RESERVE) / _KV_FULL_STOP / _LAZY_IDLE_SLOTS / _PARK_IDLE_SLOTS / _CKPT_REUSE
-@@ -2104,6 +2106,36 @@ private:
+@@ -2112,6 +2114,36 @@ private:
          SRV_INF("initializing, n_slots = %d, n_ctx_slot = %d, kv_unified = '%s'\n",
                  params_base.n_parallel, n_ctx_slot(), params_base.kv_unified ? "true" : "false");
  
@@ -315,7 +315,7 @@ index d98e64597..e0eb7acbc 100644
          // initialize slots
          for (int i = 0; i < params_base.n_parallel; i++) {
              slots.emplace_back();
-@@ -2626,6 +2658,8 @@ private:
+@@ -2634,6 +2666,8 @@ private:
          }
      }
  
@@ -324,7 +324,7 @@ index d98e64597..e0eb7acbc 100644
      // save idle slots (except id_slot_keep) to the prompt cache; with a unified KV cache, also clear them
      void cache_idle_slots(int32_t id_slot_keep = -1) {
          if (!params_base.cache_idle_slots) {
-@@ -5193,6 +5227,27 @@ private:
+@@ -5203,6 +5237,27 @@ private:
  
                  metrics_flush_idle();
  
@@ -352,7 +352,7 @@ index d98e64597..e0eb7acbc 100644
                  return; // skip further processing
  
              } else {
-@@ -5383,6 +5438,8 @@ private:
+@@ -5393,6 +5448,8 @@ private:
          });
      }
  
@@ -361,7 +361,7 @@ index d98e64597..e0eb7acbc 100644
      void pre_decode() {
          start_waiting_slots();
          // the recomputed tokens of a paused request are decoded by now, it goes on where it was
-@@ -5470,6 +5527,8 @@ private:
+@@ -5480,6 +5537,8 @@ private:
              }
          });
  
@@ -370,14 +370,13 @@ index d98e64597..e0eb7acbc 100644
          // start populating the batch for this iteration
          batch.clear();
          batch_pp_tail = false;
-@@ -5650,6 +5709,37 @@ private:
+@@ -5660,6 +5719,36 @@ private:
          auto & alora_scale       = batch.alora_scale;
          auto & alora_disabled_id = batch.alora_disabled_id;
  
 +        // max-min fair share of the prompt window: the decode tokens are already in the batch, so share what
 +        // is left across every slot that still has prompt tokens.  See share_prompt_budget().
 +        std::vector<int32_t> prompt_budget(slots.size(), 0);
-+        const size_t n_batch_decode = batch.size(); // the decode tokens are already in; prompt tokens are not
 +
 +        // LLAMA_SERVER_KV_FULL_STOP: this step's prompt tokens only take the cells left after the decode tokens.  A
 +        // separate fill limit, so it bounds the step's total whatever the per-slot shares are (the fair share floors
@@ -408,7 +407,7 @@ index d98e64597..e0eb7acbc 100644
          // next, batch any pending prompts without exceeding n_batch
          if (params_base.cont_batching || batch.size() == 0) {
              bool add_ok = true; // false means the batch is full, skip remaining slots
-@@ -6288,6 +6378,9 @@ private:
+@@ -6298,6 +6387,9 @@ private:
                      // the number of tokens added to the batch for the current slot
                      const auto n_tokens_cur = batch.size() - n_tokens_prev;
  
@@ -419,10 +418,10 @@ index d98e64597..e0eb7acbc 100644
  
                      // FRANK_KQ_BLAS_TAIL=own: this batch holds the slot's tail (it starts where the batch before was ended)
 diff --git a/tools/server/server-slot-sched.cpp b/tools/server/server-slot-sched.cpp
-index 6207feb91..98a806e2d 100644
+index fd15ea801..c3306d9b1 100644
 --- a/tools/server/server-slot-sched.cpp
 +++ b/tools/server/server-slot-sched.cpp
-@@ -1033,6 +1033,8 @@ server_prompt_cache_state * server_prompt_cache::alloc(const server_prompt & pro
+@@ -1067,6 +1067,8 @@ server_prompt_cache_state * server_prompt_cache::alloc(const server_prompt & pro
          if (len == (int) it->prompt.tokens.size() && are_lora_equal(it->prompt.lora, prompt.lora)) {
              SRV_TRC(" - removing obsolete cached prompt with length %d\n", len);
  
@@ -431,7 +430,7 @@ index 6207feb91..98a806e2d 100644
              it = states.erase(it);
          } else {
              ++it;
-@@ -1054,8 +1056,8 @@ server_prompt_cache_state * server_prompt_cache::alloc(const server_prompt & pro
+@@ -1088,8 +1090,8 @@ server_prompt_cache_state * server_prompt_cache::alloc(const server_prompt & pro
  
      // check if we can allocate enough memory for the new state
      try {
@@ -442,7 +441,7 @@ index 6207feb91..98a806e2d 100644
      } catch (const std::bad_alloc & e) {
          SRV_ERR("failed to allocate memory for prompt cache state: %s\n", e.what());
  
-@@ -1093,6 +1095,9 @@ void server_prompt_cache::flush_to_disk() {
+@@ -1127,6 +1129,9 @@ void server_prompt_cache::flush_to_disk() {
  
  void server_prompt_cache::pop_oldest() {
      save_to_disk(states.front());
@@ -452,7 +451,7 @@ index 6207feb91..98a806e2d 100644
      states.pop_front();
  }
  
-@@ -1116,6 +1121,12 @@ std::list<server_prompt_cache_state>::const_iterator server_prompt_cache::find_b
+@@ -1150,6 +1155,12 @@ std::list<server_prompt_cache_state>::const_iterator server_prompt_cache::find_b
              continue;
          }
  
@@ -465,7 +464,7 @@ index 6207feb91..98a806e2d 100644
          const int lcp_cur = it->prompt.tokens.get_common_prefix(tokens_new);
  
          const float f_keep_cur = float(lcp_cur) / it->prompt.tokens.size();
-@@ -1139,6 +1150,21 @@ std::list<server_prompt_cache_state>::const_iterator server_prompt_cache::find_b
+@@ -1173,6 +1184,21 @@ std::list<server_prompt_cache_state>::const_iterator server_prompt_cache::find_b
      return it_best;
  }
  
@@ -487,7 +486,7 @@ index 6207feb91..98a806e2d 100644
  bool server_prompt_cache::has_better(const server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, int32_t n_ctx_slot) const {
      int lcp = 0;
      float f_keep = -1.0f;
-@@ -1213,6 +1239,11 @@ bool server_prompt_cache::load(server_prompt & prompt, const server_tokens & tok
+@@ -1247,6 +1273,11 @@ bool server_prompt_cache::load(server_prompt & prompt, const server_tokens & tok
  
          prompt = std::move(it_best->prompt);
  
@@ -499,7 +498,7 @@ index 6207feb91..98a806e2d 100644
          states.erase(it_best);
  
          SRV_TRC("slot %d: prompt cache restore took %.2f ms\n", id_slot, (ggml_time_us() - t_start) / 1000.0);
-@@ -1292,6 +1323,13 @@ server_slot_plan server_slot_sched::select(const std::vector<server_slot_info> &
+@@ -1326,6 +1357,13 @@ server_slot_plan server_slot_sched::select(const std::vector<server_slot_info> &
  
      bool update_cache = false;
  
@@ -513,7 +512,7 @@ index 6207feb91..98a806e2d 100644
      // a new request would take the cells that a paused request needs to resume, so it waits
      for (const auto & slot : slots) {
          if (slot.is_paused) {
-@@ -1317,6 +1355,14 @@ server_slot_plan server_slot_sched::select(const std::vector<server_slot_info> &
+@@ -1351,6 +1389,14 @@ server_slot_plan server_slot_sched::select(const std::vector<server_slot_info> &
                  return { ret->id, false };
              }
  
@@ -529,7 +528,7 @@ index 6207feb91..98a806e2d 100644
          }
      }
 diff --git a/tools/server/server-slot-sched.h b/tools/server/server-slot-sched.h
-index ba3b2dff6..aeee37a8d 100644
+index b45352448..ab3fbde56 100644
 --- a/tools/server/server-slot-sched.h
 +++ b/tools/server/server-slot-sched.h
 @@ -7,6 +7,7 @@
@@ -540,7 +539,7 @@ index ba3b2dff6..aeee37a8d 100644
  #include <list>
  #include <map>
  #include <memory>
-@@ -275,6 +276,10 @@ struct server_prompt_cache {
+@@ -278,6 +279,10 @@ struct server_prompt_cache {
      // in tokens, 0 = no limit
      size_t limit_tokens = 0;
  
@@ -551,7 +550,7 @@ index ba3b2dff6..aeee37a8d 100644
      size_t size() const;
  
      size_t n_tokens() const;
-@@ -367,6 +372,17 @@ struct server_slot_sched {
+@@ -373,6 +378,17 @@ struct server_slot_sched {
      // the memory can only be copied as a whole: the donor must end a batch exactly at the end of the shared tokens
      bool donor_exact = false;
  

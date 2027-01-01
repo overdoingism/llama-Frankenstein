@@ -412,10 +412,10 @@ index e8676a2e7..fd723c043 100644
  json oaicompat_completion_params_parse(const json & body);
  
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 51cf14651..d98e64597 100644
+index dd47243a3..752c289d8 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -2450,10 +2450,23 @@ private:
+@@ -2458,10 +2458,23 @@ private:
                  /* media_path            */ params_base.media_path,
                  /* media_allow_private   */ params_base.media_allow_private_urls,
                  /* force_pure_content    */ params_base.force_pure_content_parser,
@@ -439,7 +439,7 @@ index 51cf14651..d98e64597 100644
              {
                  auto caps = common_chat_templates_get_caps(chat_params.tmpls.get());
                  auto it = params_base.default_template_kwargs.find("preserve_reasoning");
-@@ -7300,11 +7313,15 @@ std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
+@@ -7310,11 +7323,15 @@ std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
          // process prompt
          std::vector<server_tokens> inputs;
  
@@ -457,11 +457,10 @@ index 51cf14651..d98e64597 100644
              inputs.push_back(process_mtmd_prompt(ctx_server.mctx, prompt.get<std::string>(), files, ctx_server.init_opt));
          } else {
              // Everything else, including multimodal completions.
-@@ -8381,7 +8398,20 @@ void server_routes::init_routes() {
+@@ -8391,13 +8408,26 @@ void server_routes::init_routes() {
              meta->chat_params,
              files,
              session);
--        res->ok({{ "prompt", std::move(data.at("prompt")) }});
 +        // a prompt with tool text kept as text comes back as tokens: show it as the text it is, without the BOS / EOS the
 +        // tokenizer added (the rendered text never holds them)
 +        json & prompt = data.at("prompt");
@@ -475,6 +474,16 @@ index 51cf14651..d98e64597 100644
 +            }
 +            prompt = common_detokenize(ctx_server.vocab, toks, true);
 +        }
+         // /completion uses the server marker, while chat uses a fresh marker for each request.
+         if (!files.empty()) {
+-            std::string prompt = data.at("prompt");
+-            string_replace_all(prompt, session.media_marker(), get_media_marker());
+-            data.at("prompt") = std::move(prompt);
++            std::string text = prompt;
++            string_replace_all(text, session.media_marker(), get_media_marker());
++            prompt = std::move(text);
+         }
+-        res->ok({{ "prompt", std::move(data.at("prompt")) }});
 +        res->ok({{ "prompt", std::move(prompt) }});
          return res;
      };

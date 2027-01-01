@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
-index 303562c97..95a67b413 100644
+index c6d428f1e..435414153 100644
 --- a/ggml/src/ggml-cuda/fusion.cu
 +++ b/ggml/src/ggml-cuda/fusion.cu
-@@ -903,7 +903,10 @@ bool ggml_cuda_check_fusion_memory_ranges(const ggml_cgraph * cgraph,
+@@ -1013,7 +1013,10 @@ bool ggml_cuda_check_fusion_memory_ranges(const ggml_cgraph * cgraph,
                  const ggml_tensor * src = cgraph->nodes[j]->src[src_idx];
  
                  // src[1] of a CPY is the tensor it writes to, not an input

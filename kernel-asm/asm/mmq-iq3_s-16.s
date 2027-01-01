@@ -4,7 +4,7 @@
 ; authors, and from rdna-boosts r453 (https://github.com/stew675/llama-cpp-rdna-boosts), MIT License, Copyright (c) 2026 stew675 and the rdna-boosts
 ; contributors.
 ; sources: mmq.cuh mmq-load-tiles.cuh mmq-vec-dot.cuh mmq-config.cuh mmq-config-rdna4.cuh mma.cuh quantize-unpack.cuh
-; source-sha256: 945c1c85f9a29ac3d40b08c04f23157825368d98f908be5f86191d16907eabf1
+; source-sha256: 9acd23547f3075b0ce03c4b8d694b46168ebcada7bc22a2bf6cbb9e3fe75febe
 	.amdgcn_target "amdgcn-amd-amdhsa--gfx1201"
 	.amdhsa_code_object_version 6
 	.section	.text.mul_mat_q_iq3_s_16_0,"axG",@progbits,mul_mat_q_iq3_s_16_0,comdat

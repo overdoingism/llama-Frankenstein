@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 457fd9173..5e88f1a81 100644
+index 686622bad..a408a21ed 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -1960,6 +1960,11 @@ static int64_t ggml_cuda_kv_available_ram_bytes() {
+@@ -1956,6 +1956,11 @@ static int64_t ggml_cuda_kv_available_ram_bytes() {
      fclose(f);
      return kb > 0 ? kb * 1024 : -1;
  }
@@ -15,7 +15,7 @@ index 457fd9173..5e88f1a81 100644
  static int64_t ggml_cuda_kv_available_ram_bytes() {
      return -1;
 diff --git a/ggml/src/ggml-cuda/vendors/hip.h b/ggml/src/ggml-cuda/vendors/hip.h
-index af26e9bab..bd591d4a9 100644
+index 1af91870b..01bf2b494 100644
 --- a/ggml/src/ggml-cuda/vendors/hip.h
 +++ b/ggml/src/ggml-cuda/vendors/hip.h
 @@ -111,7 +111,13 @@ typedef uint64_t ggml_cuda_thread_mask_t;

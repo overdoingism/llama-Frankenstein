@@ -1,6 +1,6 @@
 # Build
 
-How the build behind the [README](README.md#performance)'s numbers was made, as conditions to meet rather than a script, for a person or an AI agent:
+How the build behind the [README](README.md#reproduce-and-performance)'s numbers was made, as conditions to meet rather than a script, for a person or an AI agent:
 the sources, the versions, a tree hash to check after each stage, and the pitfalls.  Written with Claude (AI).
 
 The result is a HIP build of llama.cpp for gfx1201: official llama.cpp at one commit, this repository's twenty patch files, its assembly kernels (optional)
@@ -11,7 +11,7 @@ and seven GEMM kernels from [frankenstein-wmma](https://github.com/overdoingism/
 
 | what | version |
 |---|---|
-| llama.cpp | commit `52fa5cbd29649a4d9e6df87725ff3d2b9fd9ce19` of [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) (master, 2026-12-28; no build tag) |
+| llama.cpp | commit `6ea86e84164929ef675bc0dbbfaef131f9117427` of [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) (master, 2026-12-31; build tag `b13876`) |
 | frankenstein-wmma | the latest `main`; a code object keeps its name, its arguments and what it computes from version to version.  Checked with `fc7ab04` |
 | ROCm | 10.2.0 with hipBLASLt.  Linux: AMD's TheRock Python packages `rocm[libraries,devel,device-gfx1201]==10.2.0`; run `rocm-sdk init` once, which unpacks the ROCm root (`_rocm_sdk_devel`).  Compiler: its clang (`AMD clang version 24.0.0git`, llvm-project `bdc35841c97f`).  10.0.0 works too, with the same output |
 | build tools | Linux: GCC 13.3, CMake 3.28, make.  Windows (not tested): the SDK's clang, Visual Studio 2022, CMake 4.3, Ninja |
@@ -19,7 +19,7 @@ and seven GEMM kernels from [frankenstein-wmma](https://github.com/overdoingism/
 
 ## Method
 
-1. Check out llama.cpp at the commit: `git checkout --detach 52fa5cbd29649a4d9e6df87725ff3d2b9fd9ce19`.
+1. Check out llama.cpp at the commit: `git checkout --detach 6ea86e84164929ef675bc0dbbfaef131f9117427`.
 2. Apply the twenty patch files with `git apply`, in the order J1, J2, J3, J4, J5, J6, J7, FW1, C0001, C0002, C0004, C0006, C0007, C0008, G1, G2, G3, G4,
    G5, G6.  Run `git apply --check` right before each one, not on all of them up front: each builds on the ones before it.
 3. Optional: `cp <this repository>/kernel-asm/asm/*.s ggml/src/ggml-cuda/kernel-asm/`.  Without them the compiled version of those 40 kernels runs, some of
@@ -42,12 +42,12 @@ After the checkout `git rev-parse HEAD^{tree}`, after the others `git add -A` an
 
 | after | tree |
 |---|---|
-| the llama.cpp checkout | `0a5aa186dc2e853640e65a09d6de6ecbe14eee0e` |
-| J1 to J7 | `12ce548e1643884cc024fd5207d57b318a7b68f4` |
-| FW1 | `dc35e6209037481af98f56dcffa9805e38c9e395` |
-| C0001 to C0008 | `568a64f6b827e29005aef9ddcc50ddb0bbafc427` |
-| G1 to G6 | `f172c0ed6b36f16a9dba023287ddfdf71e312688` |
-| the assembly kernels copied in | `4785efae2e128281f2b5df23b7d21ebf2faf4e01` |
+| the llama.cpp checkout | `804fe80538d47f8d7aa58a180b38af414bf2b79a` |
+| J1 to J7 | `6f5f9bc13c7f5c7cef6062b83cb520a82a861ad8` |
+| FW1 | `a12e4f7369588a29db4440df45d0c4c68c6037a6` |
+| C0001 to C0008 | `0e47bd70014000ebc97446f7691132815a8c36f3` |
+| G1 to G6 | `3adf9604b38293cb34f388629fdd71cd4bee83f6` |
+| the assembly kernels copied in | `27aeb82c2ab25717dce1cee9dfd242a3c4e6310c` |
 
 ## frankenstein-wmma code objects
 

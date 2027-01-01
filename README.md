@@ -2,7 +2,7 @@
 
 ## For AMD gfx1201 (RDNA4) + dense models
 
-**Latest: 2026122823**
+**Latest: 2027010115**
 
 <img src="assets/logo.svg" alt="The Llama-Frankenstein logo: a cute stitched-together monster with llama ears" width="200" align="right">
 
@@ -17,8 +17,8 @@ What the patches are built and measured on; other versions are not tested ([BUIL
 
 | | version |
 |---|---|
-| Llama-Frankenstein (these patches) | `2026122823` |
-| llama.cpp | master `52fa5cbd2` (2026-12-28) |
+| Llama-Frankenstein (these patches) | `2027010115` |
+| llama.cpp | master `6ea86e841` (2026-12-31) |
 | llama-cpp-rdna-boosts code (in the J and G patches) | `v18-8e821c729-r453`, with three later fixes ([NOTICE](third_party/rdna-boosts/NOTICE)) |
 | ROCm | 10.2.0 (AMD's TheRock packages), with its own clang (AMD clang 24.0.0git, llvm-project `bdc35841c97f`) |
 
@@ -39,18 +39,28 @@ Twenty patches for official llama.cpp:
 
 What each one does, its switches, its papers and what it costs in accuracy: [STRUCTURE.md](STRUCTURE.md).
 
-## Performance
+## Build, Reproduce and Performance
 
-Qwen3.8-27B on a Radeon AI PRO R9700, Linux, with the defaults and the command in [REPRODUCE.md](REPRODUCE.md) (for MXFP4 only the model changes).
+### How to build
+
+Apply the twenty patches to the pinned llama.cpp commit and build it with ROCm 10.2.0 for gfx1201, on Linux: [BUILD.md](BUILD.md).  No binaries are published.
+
+### Reproduce and Performance
+
+On one Radeon AI PRO R9700, Linux, with the suggested settings:
 
 | model | prefill t/s, 8K / 32K | decode t/s, 8K / 32K |
 |---|---|---|
-| UD-Q5_K_M (official) | 3155 / 2944 | 74.3 / 64.4 |
-| MXFP4 | 3285 / 3061 | 88.2 / 75.9 |
+| Qwen3.8-27B, `UD-Q5_K_M` (Unsloth) | 3160 / 2941 | 74.7 / 64.4 |
+| Qwen3.8-27B, `MXFP4` (FreedomAISVR) | 3288 / 3062 | 88.2 / 75.9 |
+| Muse-Glimmer-1.5-30B, `INT4-Q4_K` (Meta) | 2787 / 2708 | 105.8 / 75.1 |
 
-A public-domain novel (PG-19 #4047, *The Leavenworth Case*) and a request for a review, 8,163 and 32,709 tokens; prefill without the prompt cache,
-decode 512 greedy tokens with the DFlash2 draft; median of 3 rounds after a warm-up, spread under 0.8 %, the same tokens in every round.  Measured
-2026-12-28 with this version on one card.
+A public-domain novel (PG-19 #4047, *The Leavenworth Case*) and a request for a review: 8,163 and 32,709 tokens for Qwen3.8, 8,195 and 32,400 for
+Muse-Glimmer.  Prefill without the prompt cache, decode 512 greedy tokens with the DFlash2 draft; median of 3 rounds after a warm-up, spread under 0.7 %,
+the same tokens in every round.  Measured 2027-01-01 with this version.
+
+The commands and their parameters, the suggested settings per model, and what to check at run time: [REPRODUCE.md](REPRODUCE.md).  It records how the numbers
+were obtained; it is not a recommendation to run these patches.
 
 ## History
 
@@ -62,14 +72,10 @@ decode 512 greedy tokens with the DFlash2 draft; median of 3 rounds after a warm
 | 2026&#8209;12&#8209;21/24 | [llama.cpp 6a72ead81, RB split into the groups](HISTORY.md#2026-12-21-official-llamacpp-6a72ead81-rb-inside-the-groups) (`2026122119`), [low-GQA attention in the band](HISTORY.md#2026-12-22-c0008-iq3_s-weights-decoded-once-per-batch-low-gqa-attention-in-the-band) (`2026122216`), [ROCm 10.2.0, MTP drafts from the int2 copy](HISTORY.md#2026-12-24-j1-v22-j3-v24-fw1-v9-g1-v2) (`2026122422`) |
 | 2026&#8209;12&#8209;26 | [llama.cpp 830f776cd, Gemma 4 faster](HISTORY.md#2026-12-26-official-llamacpp-830f776cd-j1-v23-j3-v26-j6-v24-fw1-v10), version `2026122600` |
 | 2026&#8209;12&#8209;28 | [llama.cpp 52fa5cbd2, ternary models, coupled drafts, faster prefill](HISTORY.md#2026-12-28-official-llamacpp-52fa5cbd2-ternary-models-coupled-drafts-k1s-activations-as-f16), version `2026122823` |
+| 2027&#8209;01&#8209;01 | [llama.cpp 6ea86e841, Muse-Glimmer, weights of up to 3 bits, 9 to 16 tokens a batch](HISTORY.md#2027-01-01-official-llamacpp-6ea86e841-muse-glimmer-weights-of-up-to-3-bits-9-to-16-tokens-a-batch), version `2027010115` |
 
 The version is the date and hour (24-hour, UTC+8) of the commit that last changed the patches or the build guide; an update of the other documents keeps
 it.  In detail: [HISTORY.md](HISTORY.md).
-
-## Reproduction conditions
-
-[REPRODUCE.md](REPRODUCE.md): the command, its parameters and what to check at run time.  [BUILD.md](BUILD.md): the build.  They record how the numbers were obtained, on Linux and gfx1201
-only; this is not a recommendation to run these patches, and no binaries are published.
 
 ## Timestamp
 

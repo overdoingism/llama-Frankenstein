@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index ea047d0c8..457fd9173 100644
+index ee85e2987..686622bad 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -374,6 +374,20 @@ static int ggml_cuda_parse_id(const char * devName) {
+@@ -370,6 +370,20 @@ static int ggml_cuda_parse_id(const char * devName) {
  #include "ggml-cuda-device-served.inc"
  #endif // defined(GGML_USE_HIP)
  

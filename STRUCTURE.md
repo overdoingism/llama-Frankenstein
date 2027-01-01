@@ -3,13 +3,13 @@
 What each group in [`patches/`](patches) contains, its switches (default in brackets), where its ideas and code come from, and the lossy parts with their
 KLD.  What changed when is in [HISTORY.md](HISTORY.md).  Written with Claude (AI).
 
-The patches apply to official llama.cpp `52fa5cbd2`, in this order ([BUILD.md](BUILD.md)):
+The patches apply to official llama.cpp `6ea86e841`, in this order ([BUILD.md](BUILD.md)):
 
-- the seven J groups, in the order of inference (`J<n>-52f-<part>-v<version>.patch`): J1 attention v23.1, J2 prefill v25.1, J3 decode v29, J4 sampling v4.1, J5
-  speculative v10, J6 step v26.1, J7 state v9;
-- FW1 (`FW1-52f-wmma-v12.patch`): the prefill GEMMs on kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma);
-- C0001, C0002, C0004, C0006, C0007, C0008 (`C000<n>-52f-<part>-v1.patch`): defaults and three checks;
-- G1-G6 (`G<n>-52f-<part>-v<version>.patch`), outside the inference steps: model-scan v2, tool-text v1, windows-wddm v2, multi-gpu v1.1, server-scheduling v1,
+- the seven J groups, in the order of inference (`J<n>-6ea-<part>-v<version>.patch`): J1 attention v27.1, J2 prefill v27.1, J3 decode v33, J4 sampling v4.1,
+  J5 speculative v11, J6 step v31, J7 state v9.1;
+- FW1 (`FW1-6ea-wmma-v13.patch`): the prefill GEMMs on kernels from [frankenstein-wmma](https://github.com/overdoingism/frankenstein-wmma);
+- C0001, C0002, C0004, C0006, C0007, C0008 (`C000<n>-6ea-<part>-v1.patch`): defaults and three checks;
+- G1-G6 (`G<n>-6ea-<part>-v<version>.patch`), outside the inference steps: model-scan v2, tool-text v1.1, windows-wddm v2, multi-gpu v1.2, server-scheduling v1,
   kv-window v2.1;
 - [`kernel-asm/`](kernel-asm/README.md), optional and not a patch: 40 of J1's and J3's kernels as assembly.
 
@@ -53,6 +53,12 @@ small differences; "copied numbers" are 1,076 positions that copy a number out o
   400-token batch, mean of four prefill splits: KLD 0.0262 / 0.0019 (0.0253 / 0.0019), where one split differs from another by 0.002 / 0.0004.  17 positions 0.0068
   (0.0069); copied numbers top-1 1,074 of 1,076; hard questions at temperature 1.0, 106 (98) of 176 replies pass.
 
+Models with 16 query heads per KV head (Muse-Glimmer-1.5-30B):
+
+- **F8 with int8 scores** (J1, `FRANK_FA_FP8_G16`, on), from 12288 KV cells: against exact attention (f32 throughout), 400
+  teacher-forced tokens after 98K tokens: KLD 0.00219 / 0.00087 (zh / en), where official llama.cpp's f16 attention has 0.00652 / 0.00109.  The f16 kernel sums the values in f16, which loses
+  small weights in a long context; F8 sums them in f32.
+
 **The boost of coupled drafts** (J5, `FRANK_SPEC_BOOST`, off) changes which drafts stay, not the logits.  At `1.4286` and temperature 1.0 about 1.8 % of the
 probability moves (0.7 % at 0.3); no token becomes more than 1.4286 times as likely, and none the model keeps is dropped.  Greedy decoding is unchanged.
 
@@ -80,16 +86,17 @@ The KV cache of the full-attention layers and every kernel that reads it, for pr
 
 | part | what | switch | type |
 |---|---|---|---|
-| F8 | prefill flash attention in fp8 from a `q8_0` or `q8_0r` cache, for batches of 32 tokens or more over 512 KV cells or more; no f16 staging copy.  The row sum is counted from the rounded fp8 probabilities | `FRANK_FA_FP8` (on) | speed/lossy |
+| F8 | prefill flash attention in fp8 from a `q8_0` or `q8_0r` cache, for batches of 32 tokens or more over 512 KV cells or more; no f16 staging copy.  The row sum is counted from the rounded fp8 probabilities.  With 16 query heads per KV head (128-dim heads, an `f16` or `q8_0` cache) the scores come from int8 queries and keys and the probabilities times the values from fp8, on batches that read 12288 KV cells or more | `FRANK_FA_FP8` (on), `FRANK_FA_FP8_G16` (on) | speed/lossy |
 | `q8_0r` cache | a KV type whose rows hold 256 8-bit codes followed by their 8 scales, with its own decode / verify kernel: one pass over the KV for the whole GQA group, with split points that do not move with the KV length or the number of queries, so decode and verification of a token give the same numbers.  Only the layers the kernel takes get it (head 256, at most 6 query heads per KV head, no attention sinks); the others keep `q8_0`, and the log names them | `-ctk q8_0r -ctv q8_0r`; `FRANK_FA_Q8R` (on) | speed/diff |
 | `q8_0r` verification up to 31 rows | a verification batch of 9-31 tokens keeps the packed KQ mask, so the `q8_0r` kernel takes it instead of f16 copies of K and V.  It matters without J6's loop.  `2`: a prompt's 9-31 token tail too | `FRANK_FA_Q8R_PACKED` (1) | speed/diff |
 | 9-16 row verification | with a `q8_0` cache, from 8192 KV cells, a verify batch of 9-16 rows runs as two halves through the decode band; each row gets the result a batch of up to 8 rows gives | `FRANK_FA_BAND_SPLIT` (on), `_MIN_KV` (8192) | speed/diff |
 | own KV store | the K / V rows written in the kernel that applies the norm and RoPE (and the Hadamard rotation); Q / K pairs in one launch, also for models whose Q has a norm of its own (Gemma 3 / 4, Qwen3 dense) | `FRANK_OWN_KVW` (on) | speed |
 | Gemma 4's V norm | runs with the kernel behind it: in the Q / K pair with an `f16` or `f32` cache, with the Hadamard rotation in a quantized one; heads of up to 256 values | `FRANK_KVW_VNORM` (on) | speed |
-| the decode / verify band for more shapes | the band's one block of 8 rows costs the same for 1 to 8 rows, the tile kernel's time grows with every row.  Head 128 with 5-7 query heads per KV head, above a work threshold; head 256 from 2048 KV cells while the server drafts; head 128 with 1-4 or 8 query heads per KV head and an `f16` cache while it drafts, for batches of at least 6 rows over 4096 cells | `FRANK_FA_BAND_WMMA_H128` (auto), `FRANK_FA_BAND_H256_SPEC` (on), `FRANK_FA_BAND_LOWGQA` (auto) and their thresholds ([SWITCHES.md](SWITCHES.md#tuning-normally-unset)) | speed/diff |
+| the decode / verify band for more shapes | the band's one block of 8 rows costs the same for 1 to 8 rows, the tile kernel's time grows with every row.  Head 128 with 5-7 query heads per KV head, above a work threshold; head 256 from 2048 KV cells while the server drafts; head 128 with 1-4, 8 or 16 query heads per KV head and an `f16` cache while it drafts, for batches of at least 6 rows (4 with 16 query heads) over 4096 cells | `FRANK_FA_BAND_WMMA_H128` (auto), `FRANK_FA_BAND_H256_SPEC` (on), `FRANK_FA_BAND_LOWGQA` (auto) and their thresholds ([SWITCHES.md](SWITCHES.md#tuning-normally-unset)) | speed/diff |
 | masked KV groups skipped | the band skips the KV groups every row masks (the other slots' cells of a unified cache) | `FRANK_FA_BAND_SKIP` (on) | speed |
 | shared KQ block table | the layers of one graph evaluation share the mask's block table | `FRANK_FA_KQ_BLOCKS_REUSE` (on) | speed |
-| derived mask reused | a hybrid model's graph that reads the derived KQ mask is reused instead of rebuilt for every batch of more than 8 tokens | `FRANK_KQ_MASK_DERIVED_REUSE` (on) | speed |
+| derived mask reused | the graph of a hybrid model, or of one with sliding-window layers, that reads the derived KQ mask is reused instead of rebuilt for every batch of more than 8 tokens | `FRANK_KQ_MASK_DERIVED_REUSE` (on) | speed |
+| packed mask for 9-16 rows | verify batches and DFlash2 blocks of 9-16 rows read the packed attention mask, as smaller ones do: J6's loop then runs with drafts of 8 or more | `FRANK_KQ_VERIFY_PACKED` (on) | speed/diff |
 | the KV cache split over blocks by our own rule | the runtime's occupancy answer, which the attention kernels planned with, depends on the ROCm version; batches of up to 8 rows now keep ROCm 10.0's answer and larger ones take a fixed number of blocks | `FRANK_FA_SPLIT` (on) | speed/diff |
 | quantized caches read in words | `q4_0`, `q5_1` and `iq4_nl` caches fetched as 32-bit words and unpacked in registers instead of byte by byte.  In a few shapes the last bits differ | — | speed |
 | kernels a newer compiler makes slower | 38 prefill kernels also exist as assembly, ROCm 10.0.0's machine code ([kernel-asm](kernel-asm/README.md), optional; [ROCm/TheRock#9990](https://github.com/ROCm/TheRock/issues/9990)); one is compiled without RDNA4's true 16-bit registers.  The same bits | `FRANK_FA_ASM` (on) | speed |
@@ -100,7 +107,8 @@ J1's entry and the shared bitmap are in `fattn-frank.cu` / `.cuh`.  Official lla
 - References: J. Shah, G. Bikshandi, Y. Zhang, V. Thakkar, P. Ramani, T. Dao, "FlashAttention-3: Fast and Accurate
   Attention with Asynchrony and Low-precision", NeurIPS 2024, arXiv:2407.08608, §3.3, and Colfax Research, "Delivering
   1 PFLOP/s of Performance with FP8 FlashAttention-2", 2024-02-29 (both attention matmuls in fp8, the probabilities rounded to
-  fp8 between them: F8).  T. Zadouri, M. Hoehnerbach, J. Shah, T. Liu, V. Thakkar, T. Dao, "FlashAttention-4: Algorithm
+  fp8 between them: F8).  J. Zhang, J. Wei, H. Huang, P. Zhang, J. Zhu, J. Chen, "SageAttention: Accurate 8-Bit Attention for Plug-and-play Inference
+  Acceleration", arXiv:2410.02367, 2024 (queries and keys in int8 for the scores, probabilities and values in fp8: F8 with 16 query heads per KV head).  T. Zadouri, M. Hoehnerbach, J. Shah, T. Liu, V. Thakkar, T. Dao, "FlashAttention-4: Algorithm
   and Kernel Pipelining Co-Design for Asymmetric Hardware Scaling", arXiv:2603.05451, 2026, §3.1.4, after M. Milakov,
   N. Gimelshein, "Online normalizer calculation for softmax", arXiv:1805.02867, 2018 (the `q8_0r` kernel rescales its
   output only when a row's running maximum has grown by more than 8 in log2, decided per row so a row never depends on the
@@ -130,7 +138,7 @@ The large-batch path apart from attention.
 | tail batch (opt-in) | the last 256 tokens of a long prompt in a batch of their own through the own f16 GEMM or MMQ, so the state the reply starts from is not computed in fp8 | `FRANK_KQ_BLAS_TAIL` (off; `own` with `fp8b`), `_N`, `_MIN_CTX`, `_BUDGET` | fix |
 | output projections in f16 (opt-in) | the attention and Gated DeltaNet output projections in f16, where fp8 amplifies a small difference most | `FRANK_KQ_BLAS_OUT16` (off) | speed/trade-off |
 | own Gated DeltaNet prefill | a chunked WMMA kernel (128-dim heads, chunks of 64 tokens, bf16 operands, f32 accumulation), which batch takes which kernel, and the convolution | `FRANK_GDN_OWN`, `FRANK_OWN_GDN` (on) | speed/diff, fix |
-| fused prefill | Q / K norm, RoPE and Hadamard rotation in one kernel; the convolution with the q / k norm; one-step fp8 conversion of Q8_0 / IQ4_NL weights | [SWITCHES.md](SWITCHES.md) | speed |
+| fused prefill | Q / K norm, RoPE and Hadamard rotation in one kernel; the convolution with the q / k norm; one-step fp8 conversion of Q8_0 / IQ4_NL weights and of the types of up to 3 bits (Q2_K, Q3_K, IQ1_*, IQ2_*, IQ3_*) | [SWITCHES.md](SWITCHES.md), `FRANK_KQ_BLAS_DIRECT_IQ` (on) | speed |
 | ternary models | TQ1_0 / TQ2_0 weights on the GPU, bit-identical to the CPU; for models in a rotated basis (Ternary-Bonsai, Q2_0) the sign flips and the Hadamard transform of a matmul's input in one launch, with the norm or SwiGLU before and the quantization after | `FRANK_TQ`, `FRANK_TQ_FUSE`, `FRANK_FWHT_FUSE`, `FRANK_FWHT_FUSE_IN` (on) | speed |
 | draft ubatch | the draft model's ubatch capped at 512: less VRAM | `FRANK_DRAFT_UB` (512) | memory |
 | algorithm lists by name | K1's and M4's hipBLASLt solutions are named by kernel, not by index, so another hipBLASLt build finds the same ones | — | fix |
@@ -174,18 +182,20 @@ Batches of 1-16 tokens apart from attention.
 
 | part | what | switch | type |
 |---|---|---|---|
-| mmvk | matmuls of 1-8 tokens that keep the activations in registers across several weight rows, and matmuls of one input in one launch.  K-quants, IQ4_XS, IQ4_NL, MXFP4, NVFP4 and large Q8_0 weights, when llama-server verifies drafts; Q2_0 weights always.  IQ4_XS / IQ4_NL / MXFP4 / NVFP4 values change ([lossy parts](#lossy-parts)) | `FRANK_MMVK` (2), `FRANK_MMVK_EXT` (55) | speed/diff |
+| mmvk | matmuls of 1-8 tokens that keep the activations in registers across several weight rows, and matmuls of one input in one launch.  K-quants, IQ4_XS, IQ4_NL, MXFP4, NVFP4 and large Q8_0 weights, when llama-server verifies drafts; Q2_0 weights always.  Official llama.cpp's few-row kernel, which would start at 2 tokens, is left out up to 8 tokens and for Q8_0 (`FRANK_MMQ_FEW_OFFICIAL`).  IQ4_XS / IQ4_NL / MXFP4 / NVFP4 values change ([lossy parts](#lossy-parts)) | `FRANK_MMVK` (2), `FRANK_MMVK_EXT` (55) | speed/diff |
+| matmuls of 9-16 tokens | a draft of 8 or more, or two sequences verifying together, on a WMMA kernel that reads the weights straight from memory: K-quants, IQ4_NL, IQ4_XS and the types of up to 3 bits.  The matmuls of one type on one activation go out as one launch, and the norm, gate or GLU in front writes the quantized activation | `FRANK_MMQ_FEW_KQ`, `FRANK_MMQ_FEW_IQ`, `FRANK_MMQ_FEW_FUSE`, `FRANK_PAIR_FEW` (on) | speed/diff |
 | Gated DeltaNet verification | each slot keeps two recurrent-state planes and per-token replay factors instead of one full state per draft token (about 1 GiB less VRAM with 2 slots on Qwen3.8-27B); a partly rejected draft is replayed.  Off (`FRANK_RS_ANCHOR=0`, `-sm tensor`): llama.cpp's replay | `FRANK_RS_ANCHOR`, `FRANK_RS_REPLAY_ALL`, `FRANK_GDN_NT` (on) | memory, speed |
 | int2 draft head | the output layer of a DFlash2 or MTP draft is scored from an int2 copy, and the best 512 candidates are recomputed exactly.  A miss changes only that draft, never the verified output.  0.4 GiB more VRAM, outside `--fit`.  With one RDNA4 GPU | `FRANK_HEAD_INT2` (on) | speed |
 | own small kernels | the Q8_1 activation cache; a norm, a gated product or a GLU that writes the next matmul's Q8_1 rows directly; the prefill's narrow-row norm | `FRANK_OWN_FUSE`, `FRANK_GLU_Q8` (on) | speed |
-| post norms (Gemma 2 / 3 / 4) | a post norm, its weight, the residual ADD, Gemma 4's layer scalar and the next norm in one launch: at 1-8 tokens two launches a layer instead of five; in prefill it also takes the channel maxima of the K1 matmul behind it | `FRANK_POST_NORM` (on) | speed |
+| post norms (Gemma 2 / 3 / 4, Muse-Glimmer) | a post norm, its weight, the residual ADD, Gemma 4's layer scalar and the next norm in one launch: at 1-16 tokens two launches a layer instead of five; in prefill it also takes the channel maxima of the K1 matmul behind it | `FRANK_POST_NORM`, `FRANK_POST_NORM_SKIP` (on) | speed |
 | fused Gated DeltaNet layers | the convolution and its state store as one kernel; the output norm with the gate, at 1-8 tokens and in prefill | `FRANK_GDN_CONV_STORE`, `FRANK_FUSE_GDN_NORM_GATE_SILU`, `FRANK_FUSE_GDN_TAIL` (on) | speed |
 | grid-stall padding | one empty block against a gfx1201 grid stall, for mmvk, the row lookups and two attention kernels | `FRANK_GRID_STALL_PAD` (on) | speed |
-| faster matvecs from the source | the k-split matvec sums a verify batch by halving and decodes IQ3_S weights once per batch; mmvk loads IQ4_NL / MXFP4 / NVFP4 weights before the arithmetic; batches of 9-16 tokens use 24-bit scale multiplies; BF16 matvecs are compiled without LTO; two IQ3_S kernels also exist as assembly (`FRANK_MMQ_ASM`, on).  The same bits | — | speed |
+| faster matvecs from the source | the k-split matvec sums a verify batch by halving and decodes IQ3_S weights once per batch; mmvk loads IQ4_NL / MXFP4 / NVFP4 weights before the arithmetic; BF16 matvecs are compiled without LTO; two IQ3_S kernels also exist as assembly (`FRANK_MMQ_ASM`, on).  The same bits | — | speed |
 | fixes | a recurrent cell moved within or out of a batch keeps its rollback snapshot; the fused kernels' Q8_1 correction sums follow official llama.cpp's #31247; two offset views of one tensor no longer share a Q8_1 cache entry | `FRANK_RS_MOVED_OUT_ROLLBACK` (on) | fix |
 
-- Code: rdna-boosts (MIT): the grid-stall padding helper, the IQ3_S path of the k-split matvec (r583), the 24-bit scale multiply (r661, PR #667 by briansp2020; Q6_K is ours).
-  llama.cpp (MIT): mmvk's block dot products (`vecdotq.cuh`).
+- Code: rdna-boosts (MIT): the RDNA4 dense matvecs (`mmvq-own.cu`), the grid-stall padding helper, the IQ3_S path of the k-split matvec (r583).  llama.cpp (MIT): mmvk's block dot
+  products (`vecdotq.cuh`), the activation layout of the 9-16 token kernel.  Techniques of that kernel after rdna-boosts (MIT): the register limit of r633 (PR #636), one quantized
+  activation for several matmuls of r690, from ruuts' [muse-glimmer-1.5-r9700](https://github.com/ruuts/muse-glimmer-1.5-r9700) (MIT).
 - References: A. Gray, C. Gottbrath, R. Olson,
   S. Prasanna, "Deploying Deep Neural Networks with NVIDIA TensorRT", NVIDIA Technical Blog, 2017-04-02 (horizontal layer fusion:
   layers that read one input combined).  J. Wang, D. Paliotta, A. May, A. M. Rush, T. Dao, "The Mamba in the Llama:
@@ -224,7 +234,8 @@ Where drafts come from, how wide they are, and how they are accepted.
 
 | part | what | switch | type |
 |---|---|---|---|
-| adaptive width | DFlash2 drafts from 3 tokens to `--spec-draft-n-max` per sequence, by running acceptance estimates and a fixed cost model; nothing is timed while running | `FRANK_DFLASH_ADAPTIVE` (on) | speed |
+| adaptive width | DFlash2 drafts from 3 tokens to `--spec-draft-n-max` per sequence, by running acceptance estimates and a fixed cost model; nothing is timed while running | `FRANK_DFLASH_ADAPTIVE` (on up to 7 drafts) | speed |
+| drafts of 8 to 15 tokens | a DFlash2 draft model with blocks of 16 (Muse-Glimmer's) writes `--spec-draft-n-max` tokens every step, because a batch of 9-16 tokens costs less than one of 7 or 8; at most 5 for each of several sequences that decode together | `FRANK_DFLASH_SHARED_MAX` (5) | speed/trade-off |
 | one draft length | slots verifying together send drafts of one length, so a hybrid model's verify batch is not split | `FRANK_SPEC_ALIGN`, `FRANK_SPEC_ALIGN_CUT` (on) | speed |
 | n-gram from the prompt | with `ngram-mod`, drafts come only from the sequence's own prompt and go ahead of DFlash2.  For rewriting whole files | `FRANK_SPEC_NGRAM_PROMPT_ONLY` (on with `ngram-mod`) | speed/trade-off |
 | coupled drafts | at temperature > 0 the DFlash2 draft and the target draw each token with the same noise, a function of the request's seed; a draft is kept when it is the token the target draws anyway.  The output is the target's own draw, whatever the drafts are.  Other drafts stay greedy and are matched the same way | `--spec-draft-sampling coupled` | sampling |
@@ -260,7 +271,7 @@ How a step goes to the GPU.
 
 | part | what | switch | type |
 |---|---|---|---|
-| GPU-resident loop | with a DFlash2 draft model and one GPU, a step's sampling, draft acceptance, next input and KQ mask are made on the device, for one or two sequences a step.  The host checks every step it reads back; on a mismatch the loop stops and the host path takes over.  The output is the host path's, greedy and with coupled drafts | `FRANK_STEP_LOOP`, `FRANK_STEP_LOOP_SEQ2`, `FRANK_DEVICE_INPUT_MAPPED`, `FRANK_STEP_CHECK` (on) | speed, guard |
+| GPU-resident loop | with a DFlash2 draft model and one GPU, a step's sampling, draft acceptance, next input and KQ mask are made on the device, for one or two sequences a step, also for target models with sliding-window layers (Gemma 4, Muse-Glimmer).  The host checks every step it reads back; on a mismatch the loop stops and the host path takes over.  The output is the host path's, greedy and with coupled drafts | `FRANK_STEP_LOOP`, `FRANK_STEP_LOOP_SEQ2`, `FRANK_DEVICE_INPUT_MAPPED`, `FRANK_STEP_CHECK` (on) | speed, guard |
 | cells the loop writes | carry their M-RoPE positions, so a later prompt on the sequence keeps the mask derived on the device; its values move in the last digits | — | speed/diff |
 | official fusions | fusions go through official llama.cpp's `fusion.cu`: this repo's dispatch first, then the official matchers for the chains it leaves | `FRANK_FUSE_OFFICIAL` (on) | speed |
 | replayed graphs | graphs of up to 16 tokens are captured and replayed on the host path (RB) | `GGML_CUDA_GRAPH_MAX_TOKENS` (16) | speed |
@@ -360,7 +371,8 @@ available RAM is read as Linux's `MemAvailable` is; a mapped model file's pages 
 ## G4 several GPUs
 
 rdna-boosts' code (MIT) for a model split over several GPUs with `-sm tensor`: the all-reduce, the meta backend's split plans and the KV-length pad of prompt batches.  Its switches:
-[SWITCHES-RB.md](SWITCHES-RB.md#multi-gpu).  Speed with several GPUs is not measured here.  Type: speed.
+[SWITCHES-RB.md](SWITCHES-RB.md#multi-gpu).  Also, off by default, r705's deferred wait of the scheduler for a model split by layers (`GGML_SCHED_DEFER_ALLOC_SYNC`).  Speed with
+several GPUs is not measured here.  Type: speed.
 
 ## G5 the server's scheduling
 
